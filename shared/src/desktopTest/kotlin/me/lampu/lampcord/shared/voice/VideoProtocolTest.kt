@@ -108,6 +108,10 @@ class VideoProtocolTest {
             val nack = packets.nack(99, listOf(10, 11, 13, 40))!!
             assertEquals(205, nack[1].toInt() and 255)
             assertEquals(4, unsignedShort(nack, 2))
+            val parsedNack = packets.decryptRtcp(nack)!!
+            assertTrue(parsedNack.isGenericNack)
+            assertEquals(99, parsedNack.mediaSsrc)
+            assertEquals(listOf(10, 11, 13, 40), parsedNack.lostSequences)
             val body = ByteBuffer.wrap(open(nack))
             assertEquals(99, body.int)
             assertEquals((10 shl 16) or 0b101, body.int)
@@ -116,6 +120,9 @@ class VideoProtocolTest {
             val pli = packets.pictureLoss(99)
             assertEquals(206, pli[1].toInt() and 255)
             assertEquals(99, ByteBuffer.wrap(open(pli)).int)
+            val parsedPli = packets.decryptRtcp(pli)!!
+            assertTrue(parsedPli.isPictureLoss)
+            assertEquals(99, parsedPli.mediaSsrc)
             val remb = packets.estimatedBitrate(20_000_000, listOf(99, 100))!!
             assertEquals(15, remb[0].toInt() and 0x1f)
             assertEquals(206, remb[1].toInt() and 255)
@@ -143,7 +150,7 @@ class VideoProtocolTest {
             assertEquals(0x90, outbound[0].toInt() and 0xff, "RTP extension bit must be set")
             assertEquals(0xBE, outbound[12].toInt() and 0xff)
             assertEquals(0xDE, outbound[13].toInt() and 0xff)
-            assertEquals(3, unsignedShort(outbound, 14), "three elements plus padding occupy three words")
+            assertEquals(4, unsignedShort(outbound, 14), "four RTP extension elements plus padding occupy four words")
             val video = packets.decrypt(outbound)!!
             assertEquals(VideoCodec.H264.payloadType, video.payloadType)
             assertEquals(90_000, video.timestamp)
@@ -151,6 +158,23 @@ class VideoProtocolTest {
             assertContentEquals(payload, video.frame)
             assertEquals(43, video.ssrc)
             assertNull(VoicePackets(key.copyOf(), aes, 7).decrypt(outbound), "audio-only transports reject video")
+
+            val rtxPayload = bytes(0, 5, 0x7c, 0x85, 1, 2, 3)
+            val rtx = packets.encryptVideoPacket(
+                ssrc = 44,
+                payloadType = VideoCodec.H264.rtxPayloadType,
+                timestamp = 90_000,
+                marker = true,
+                payload = rtxPayload,
+                rid = null,
+                repairedRid = "100",
+                screenContent = true
+            )
+            assertEquals(4, unsignedShort(rtx, 14))
+            val repaired = packets.decrypt(rtx)!!
+            assertEquals(VideoCodec.H264.rtxPayloadType, repaired.payloadType)
+            assertEquals(44, repaired.ssrc)
+            assertContentEquals(rtxPayload, repaired.frame)
             packets.close()
         }
     }

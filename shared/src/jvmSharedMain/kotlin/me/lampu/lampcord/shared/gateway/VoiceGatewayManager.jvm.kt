@@ -27,12 +27,25 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 private const val MAX_ENCODED_VIDEO_FRAME_BYTES = 4 * 1024 * 1024
+private const val MAX_VIDEO_RETRANSMIT_PACKETS = 512
+private const val MAX_VIDEO_RETRANSMIT_PER_NACK = 128
+private const val MAX_VIDEO_RETRANSMIT_AGE_NANOS = 3_000_000_000L
 
 private data class OutboundVideoStream(
     val ssrc: Int,
     val rtxSsrc: Int,
     val rid: String,
     val quality: Int
+)
+
+private data class SentVideoPacket(
+    val payload: ByteArray,
+    val timestamp: Int,
+    val marker: Boolean,
+    val codec: VideoCodec,
+    val rid: String,
+    val screenContent: Boolean,
+    val sentAtNanos: Long
 )
 
 actual class VoiceGatewayManager actual constructor(private val client: HttpClient, private val json: Json) {
@@ -285,6 +298,10 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         @Volatile private var ws: DefaultClientWebSocketSession? = null
         private var ssrc = 0
         private var outboundVideoStreams = emptyList<OutboundVideoStream>()
+        private val sentVideoPackets = LinkedHashMap<Int, SentVideoPacket>()
+        private var videoPacketsSent = 0L
+        private var videoOctetsSent = 0L
+        private var lastVideoTimestamp = 0
         @Volatile private var videoEnabled = false
         private var mode = ""
         private var sequence = -1L
@@ -662,15 +679,29 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                     val payloads = packetizeH264(encrypted) ?: return false
                     val transport = packets ?: return false
                     payloads.mapIndexed { index, payload ->
-                        transport.encryptVideoPacket(
+                        val marker = index == payloads.lastIndex
+                        val packet = transport.encryptVideoPacket(
                             ssrc = source.ssrc,
                             payloadType = VideoCodec.H264.payloadType,
                             timestamp = timestamp90k,
-                            marker = index == payloads.lastIndex,
+                            marker = marker,
                             payload = payload,
                             rid = source.rid,
                             screenContent = screenContent
                         )
+                        val sequence = unsignedShort(packet, 2)
+                        sentVideoPackets[sequence] = SentVideoPacket(
+                            payload.copyOf(), timestamp90k, marker, VideoCodec.H264,
+                            source.rid, screenContent, System.nanoTime()
+                        )
+                        while (sentVideoPackets.size > MAX_VIDEO_RETRANSMIT_PACKETS) {
+                            val oldest = sentVideoPackets.entries.firstOrNull()?.key ?: break
+                            sentVideoPackets.remove(oldest)
+                        }
+                        videoPacketsSent++
+                        videoOctetsSent += payload.size
+                        lastVideoTimestamp = timestamp90k
+                        packet
                     }
                 }
             } catch (e: Exception) {
@@ -818,6 +849,26 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                 try { checkNotNull(socket).receive(datagram) } catch (_: SocketTimeoutException) { continue }
                 val data = buffer.copyOf(datagram.length)
                 rxPackets.incrementAndGet()
+
+                // RTP and RTCP share this socket. RTCP packet types occupy the reserved
+                // 192..223 second-byte range; the negotiated media PTs are outside it.
+                val second = data.getOrNull(1)?.toInt()?.and(255) ?: continue
+                if (data.size >= 8 && data[0].toInt() and 0xc0 == 0x80 && second in 192..223) {
+                    val rtcp = synchronized(lock) { packets?.decryptRtcp(data) }
+                    if (rtcp != null) {
+                        val retransmissions = synchronized(lock) { handleRtcpFeedback(rtcp) }
+                        retransmissions.forEach { packet ->
+                            try {
+                                socket?.send(DatagramPacket(packet, packet.size))
+                                lastRtpAt = System.nanoTime()
+                            } catch (_: Exception) {
+                                currentCoroutineContext().ensureActive()
+                            }
+                        }
+                    }
+                    continue
+                }
+
                 var feedback: List<ByteArray> = emptyList()
                 synchronized(lock) {
                     val packet = packets?.decrypt(data) ?: return@synchronized
@@ -837,6 +888,39 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                 }
                 feedback.forEach { socket?.send(DatagramPacket(it, it.size)) }
             }
+        }
+
+        /** Called under [lock]. Replays cached DAVE-encrypted payloads using fresh RTX packets. */
+        private fun handleRtcpFeedback(feedback: RtcpFeedback): List<ByteArray> {
+            if (!canSendVideo || !feedback.isGenericNack) return emptyList()
+            val mediaSsrc = feedback.mediaSsrc ?: return emptyList()
+            val source = outboundVideoStreams.firstOrNull { it.ssrc == mediaSsrc } ?: return emptyList()
+            if (source.rtxSsrc == 0 || !videoEnabled || !secure) return emptyList()
+            val transport = packets ?: return emptyList()
+            val now = System.nanoTime()
+            val repaired = ArrayList<ByteArray>()
+            for (sequence in feedback.lostSequences.take(MAX_VIDEO_RETRANSMIT_PER_NACK)) {
+                val stored = sentVideoPackets[sequence] ?: continue
+                if (now - stored.sentAtNanos > MAX_VIDEO_RETRANSMIT_AGE_NANOS) continue
+                val payload = ByteBuffer.allocate(stored.payload.size + 2)
+                    .putShort(sequence.toShort())
+                    .put(stored.payload)
+                    .array()
+                repaired += transport.encryptVideoPacket(
+                    ssrc = source.rtxSsrc,
+                    payloadType = stored.codec.rtxPayloadType,
+                    timestamp = stored.timestamp,
+                    marker = stored.marker,
+                    payload = payload,
+                    rid = null,
+                    repairedRid = stored.rid,
+                    screenContent = stored.screenContent
+                )
+            }
+            if (repaired.isNotEmpty()) {
+                Logging.d("Voice", "RTX retransmitted ${repaired.size} packets for SSRC=$mediaSsrc")
+            }
+            return repaired
         }
 
         private fun video(user: String, data: JsonObject) {
@@ -996,8 +1080,21 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                         .putInt(pingSequence++)
                         .array()
                     socket?.send(DatagramPacket(ping, ping.size))
-                    val report = synchronized(lock) { packets?.senderReport() }
-                    report?.let { socket?.send(DatagramPacket(it, it.size)) }
+                    val reports = synchronized(lock) {
+                        buildList {
+                            packets?.senderReport()?.let(::add)
+                            if (videoEnabled && secure) {
+                                outboundVideoStreams.forEach { stream ->
+                                    if (videoPacketsSent > 0) {
+                                        packets?.senderReport(
+                                            stream.ssrc, lastVideoTimestamp, videoPacketsSent, videoOctetsSent
+                                        )?.let(::add)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    reports.forEach { socket?.send(DatagramPacket(it, it.size)) }
                     val failures = NativeVoice.decryptFailures()
                     val failureDelta = failures - loggedDecryptFailures
                     loggedDecryptFailures = failures
@@ -1052,6 +1149,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                 playout.clear()
                 videoFeeds.values.forEach { it.close() }
                 videoFeeds.clear(); videoSources.clear(); rtxSources.clear()
+                sentVideoPackets.clear()
             }
         }
     }

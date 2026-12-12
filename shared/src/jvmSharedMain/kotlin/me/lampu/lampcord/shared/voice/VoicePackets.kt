@@ -26,6 +26,17 @@ internal data class VoicePacketStats(
     val nonceRepeats: Long
 )
 
+internal data class RtcpFeedback(
+    val packetType: Int,
+    val format: Int,
+    val senderSsrc: Int,
+    val mediaSsrc: Int?,
+    val lostSequences: List<Int>
+) {
+    val isGenericNack get() = packetType == 205 && format == 1
+    val isPictureLoss get() = packetType == 206 && format == 1
+}
+
 internal class VoicePackets(
     private val key: ByteArray,
     private val aes: Boolean,
@@ -40,6 +51,7 @@ internal class VoicePackets(
     private var octetCount = 0L
     private val replay = mutableMapOf<Int, ReplayWindow>()
     private val videoSequences = mutableMapOf<Int, Int>()
+    private var transportSequence = SecureRandom().nextInt(65536)
     private var received = 0L
     private var invalidRtp = 0L
     private var nonAudio = 0L
@@ -65,13 +77,17 @@ internal class VoicePackets(
         return encryptPacket(header, frame)
     }
 
-    fun senderReport(): ByteArray {
+    fun senderReport(): ByteArray =
+        senderReport(ssrc, timestamp, packetCount, octetCount)
+
+    /** Builds an RTCP sender report for a separate media SSRC (for example video). */
+    fun senderReport(mediaSsrc: Int, rtpTimestamp: Int, packetsSent: Long, octetsSent: Long): ByteArray {
         check(counter <= 0xffffffffL) { "Voice transport nonce exhausted; reconnect required" }
         val header = ByteBuffer.allocate(8)
             .put(0x80.toByte())
             .put(200.toByte())
             .putShort(6)
-            .putInt(ssrc)
+            .putInt(mediaSsrc)
             .array()
         val now = System.currentTimeMillis() / 1000.0 + 2_208_988_800.0
         val seconds = now.toLong()
@@ -79,9 +95,9 @@ internal class VoicePackets(
         val body = ByteBuffer.allocate(20)
             .putInt(seconds.toInt())
             .putInt(fraction.toInt())
-            .putInt(timestamp)
-            .putInt(packetCount.toInt())
-            .putInt(octetCount.toInt())
+            .putInt(rtpTimestamp)
+            .putInt(packetsSent.toInt())
+            .putInt(octetsSent.toInt())
             .array()
         return encryptPacket(header, body)
     }
@@ -135,40 +151,49 @@ internal class VoicePackets(
         return encryptPacket(header, body.array())
     }
 
-    /** Encrypts one already-packetized video RTP payload using Discord's RTP-size AEAD layout. */
+    /** Encrypts one already-packetized primary or RTX video RTP payload. */
     fun encryptVideoPacket(
         ssrc: Int,
         payloadType: Int,
         timestamp: Int,
         marker: Boolean,
         payload: ByteArray,
-        rid: String = "100",
+        rid: String? = "100",
+        repairedRid: String? = null,
         screenContent: Boolean = false
     ): ByteArray {
         check(counter <= 0xffffffffL) { "Voice transport nonce exhausted; reconnect required" }
-        require(VideoCodec.forPayload(payloadType) != null) { "Unsupported video RTP payload type" }
+        require(VideoCodec.forPayload(payloadType) != null || VideoCodec.forRtx(payloadType) != null) {
+            "Unsupported video RTP payload type"
+        }
         require(payload.isNotEmpty()) { "Empty video RTP payload" }
-        require(rid.isNotBlank() && rid.toByteArray(Charsets.US_ASCII).size in 1..16) { "Invalid RTP stream id" }
+        val retransmission = VideoCodec.forRtx(payloadType) != null
+        val extensionRid = if (retransmission) repairedRid else rid
+        require(!extensionRid.isNullOrBlank() &&
+            extensionRid.toByteArray(Charsets.US_ASCII).size in 1..16) { "Invalid RTP stream id" }
 
         val sequence = videoSequences.getOrPut(ssrc) { SecureRandom().nextInt(65536) }
         videoSequences[ssrc] = (sequence + 1) and 0xffff
         val second = payloadType or if (marker) 0x80 else 0
 
-        // Discord's negotiated one-byte extensions: playout delay, camera/screen content type,
-        // and the RID associated with the negotiated simulcast stream.
-        val extensions = ByteArrayOutputStream(16)
+        // Native Discord RTP extension IDs: transport-wide sequence, playout delay,
+        // video content type, RID, and repaired RID for RTX packets.
+        val extensions = ByteArrayOutputStream(24)
         fun extension(id: Int, value: ByteArray) {
             require(id in 1..14 && value.isNotEmpty() && value.size <= 16)
             extensions.write((id shl 4) or (value.size - 1))
             extensions.write(value)
         }
+        val transportId = transportSequence
+        transportSequence = (transportSequence + 1) and 0xffff
+        extension(5, ByteBuffer.allocate(2).putShort(transportId.toShort()).array())
         extension(6, byteArrayOf(0, 0, 0))
         extension(7, byteArrayOf(if (screenContent) 1 else 0))
-        extension(11, rid.toByteArray(Charsets.US_ASCII))
+        extension(if (retransmission) 12 else 11, extensionRid!!.toByteArray(Charsets.US_ASCII))
         while (extensions.size() % 4 != 0) extensions.write(0)
 
-        // RTP-size AEAD authenticates the fixed RTP header and extension preamble in clear.
-        // Extension element values are encrypted together with the media payload.
+        // In RTP-size AEAD only the fixed RTP header and extension preamble remain clear.
+        // Extension values and media payload are encrypted and authenticated together.
         val extensionBytes = extensions.toByteArray()
         val preamble = ByteBuffer.allocate(4)
             .putShort(0xBEDE.toShort())
@@ -186,6 +211,75 @@ internal class VoicePackets(
         val nonce = suffix.copyOf(if (aes) 12 else 24)
         val encrypted = checkNotNull(NativeVoice.aead(true, aes, key, nonce, header, payload))
         return header + encrypted + suffix
+    }
+
+    /** Decrypts one RTCP packet whose eight-byte common header is authenticated as AAD. */
+    fun decryptRtcp(packet: ByteArray): RtcpFeedback? {
+        if (packet.size < 28 || packet[0].toInt() and 0xc0 != 0x80) {
+            malformed++
+            return null
+        }
+        val format = packet[0].toInt() and 0x1f
+        val packetType = packet[1].toInt() and 255
+        if (packetType !in setOf(200, 201, 205, 206)) return null
+
+        val declaredSize = (unsignedShort(packet, 2) + 1) * 4
+        if (declaredSize < 8) {
+            malformed++
+            return null
+        }
+        val senderSsrc = ByteBuffer.wrap(packet, 4, 4).int
+        val suffix = packet.copyOfRange(packet.size - 4, packet.size)
+        val nonce = suffix.copyOf(if (aes) 12 else 24)
+        val plaintext = NativeVoice.aead(
+            false, aes, key, nonce, packet.copyOf(8),
+            packet.copyOfRange(8, packet.size - 4)
+        ) ?: run {
+            authFailed++
+            return null
+        }
+        if (8 + plaintext.size != declaredSize) {
+            malformed++
+            return null
+        }
+        val count = ByteBuffer.wrap(suffix).int.toLong() and 0xffffffffL
+        if (replay.size >= 1000 && senderSsrc !in replay) {
+            malformed++
+            return null
+        }
+        if (!replay.getOrPut(senderSsrc) { ReplayWindow() }.accept(count)) {
+            nonceRepeats++
+            return null
+        }
+
+        val mediaSsrc = if (packetType == 205 || packetType == 206) {
+            if (plaintext.size < 4) {
+                malformed++
+                return null
+            }
+            ByteBuffer.wrap(plaintext, 0, 4).int
+        } else null
+
+        val lost = if (packetType == 205 && format == 1) {
+            if ((plaintext.size - 4) % 4 != 0) {
+                malformed++
+                return null
+            }
+            buildList {
+                var offset = 4
+                while (offset + 4 <= plaintext.size) {
+                    val pid = unsignedShort(plaintext, offset)
+                    val mask = unsignedShort(plaintext, offset + 2)
+                    add(pid)
+                    for (bit in 0 until 16) {
+                        if (mask and (1 shl bit) != 0) add((pid + bit + 1) and 0xffff)
+                    }
+                    offset += 4
+                }
+            }.distinct()
+        } else emptyList()
+
+        return RtcpFeedback(packetType, format, senderSsrc, mediaSsrc, lost)
     }
 
     fun decrypt(packet: ByteArray): VoicePacket? {
