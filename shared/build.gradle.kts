@@ -92,32 +92,7 @@ kotlin {
 
     jvm("desktop")
 
-    listOf(
-        iosArm64(),
-        iosSimulatorArm64()
-    ).forEach {
-        it.compilations.all {
-            compilerOptions.configure {
-                freeCompilerArgs.add(
-                    "-Xdisable-phases=DevirtualizationAnalysis,DCEPhase,RemoveRedundantCallsToStaticInitializersPhase"
-                )
-            }
-        }
-        it.binaries.framework {
-            baseName = "Shared"
-
-            isStatic = false
-            binaryOption("bundleId", "me.lampcord.shared")
-        }
-    }
-
     applyDefaultHierarchyTemplate()
-
-    listOf("iosArm64", "iosSimulatorArm64").forEach { target ->
-        configurations.matching { it.name == "${target}Implementation" }.configureEach {
-            exclude(group = "org.jetbrains.skiko", module = "skiko")
-        }
-    }
 
     sourceSets {
         val jvmSharedMain by creating {
@@ -183,13 +158,6 @@ kotlin {
             }
         }
 
-        getByName("iosMain") {
-            dependencies {
-                implementation(libs.ktor.client.darwin)
-                implementation(libs.sqlite.bundled)
-                implementation(libs.coil.network.ktor3)
-            }
-        }
 
         getByName("androidMain") {
             dependencies {
@@ -227,8 +195,6 @@ kotlin {
                     val osName = System.getProperty("os.name").lowercase()
                     val osArch = System.getProperty("os.arch").lowercase()
                     when {
-                        osName.contains("mac") -> if (osArch == "aarch64" || osArch == "arm64") "macosx-arm64" else "macosx-x86_64"
-                        osName.contains("win") -> "windows-x86_64"
                         else -> if (osArch == "aarch64" || osArch == "arm64") "linux-arm64" else "linux-x86_64"
                     }
                 }
@@ -245,8 +211,6 @@ kotlin {
 dependencies {
     add("kspAndroid", libs.room.compiler)
     add("kspDesktop", libs.room.compiler)
-    add("kspIosArm64", libs.room.compiler)
-    add("kspIosSimulatorArm64", libs.room.compiler)
 }
 
 ksp {
