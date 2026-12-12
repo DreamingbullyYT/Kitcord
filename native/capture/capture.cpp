@@ -263,7 +263,7 @@ private:
 class Capture {
 public:
     explicit Capture(bool screen) : screen_(screen), encoder_(screen ? 3500 : 2500) {}
-    ~Capture() { stop(); }
+    virtual ~Capture() { stop(); }
 
     void startWorker() {
         worker_ = std::thread([this] { encodeLoop(); });
@@ -354,6 +354,7 @@ private:
     std::mutex outputMutex_;
     std::deque<EncodedFrame> encodedFrames_;
     H264Encoder encoder_;
+    std::thread worker_;
 };
 
 struct PortalResponse {
@@ -419,7 +420,7 @@ GVariant* portalRequest(GDBusConnection* bus, const char* method, GVariant* para
 class PipeWireScreenCapture : public Capture {
 public:
     PipeWireScreenCapture() : Capture(true) {}
-    ~PipeWireScreenCapture() override { closePipeWire(); }
+    ~PipeWireScreenCapture() override { stop(); }
 
     void start() {
         pw_init(nullptr, nullptr);
@@ -444,7 +445,7 @@ public:
             PW_KEY_MEDIA_ROLE, "Screen",
             PW_KEY_TARGET_OBJECT, target.c_str(),
             nullptr);
-        stream_ = pw_stream_new(core_, "Kitcord Screen Capture", properties);
+        stream_ = stream_new(core_, "Kitcord Screen Capture", properties);
         require(stream_ != nullptr, "Could not create the PipeWire capture stream.");
 
         pw_stream_events events{};
@@ -681,7 +682,7 @@ private:
 class V4L2Capture : public Capture {
 public:
     explicit V4L2Capture(const std::string& requested) : Capture(false), device_(requested) {}
-    ~V4L2Capture() override { closeDevice(); }
+    ~V4L2Capture() override { stop(); closeDevice(); }
 
     void start() {
         openDevice();
