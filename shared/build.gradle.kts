@@ -28,7 +28,7 @@ val buildVoiceDesktop = tasks.register<Exec>("buildVoiceDesktop") {
 }
 val packageVoiceDesktop = tasks.register<Sync>("packageVoiceDesktop") {
     dependsOn(buildVoiceDesktop)
-    from(voiceDesktopDir.map { it.dir("out") }) { include("*.so", "*.dll", "*.dylib"); into("voice") }
+    from(voiceDesktopDir.map { it.dir("out") }) { include("*.so"); into("voice") }
     into(layout.buildDirectory.dir("generated/voiceResources"))
 }
 
@@ -191,13 +191,9 @@ kotlin {
                 implementation("io.ktor:ktor-server-netty:${libs.versions.ktor.get()}")
                 implementation("io.ktor:ktor-server-websockets:${libs.versions.ktor.get()}")
 
-                val javacppPlatform = System.getProperty("org.bytedeco.javacpp.platform") ?: run {
-                    val osName = System.getProperty("os.name").lowercase()
-                    val osArch = System.getProperty("os.arch").lowercase()
-                    when {
-                        else -> if (osArch == "aarch64" || osArch == "arm64") "linux-arm64" else "linux-x86_64"
-                    }
-                }
+                val osArch = System.getProperty("os.arch").lowercase()
+                val javacppPlatform = System.getProperty("org.bytedeco.javacpp.platform")
+                    ?: if (osArch == "aarch64" || osArch == "arm64") "linux-arm64" else "linux-x86_64"
                 implementation("org.bytedeco:ffmpeg:${libs.versions.ffmpegPlatform.get()}")
                 implementation("org.bytedeco:ffmpeg:${libs.versions.ffmpegPlatform.get()}:$javacppPlatform")
 
