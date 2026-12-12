@@ -10,6 +10,10 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -60,6 +64,9 @@ internal class AndroidVideoCaptureEngine(
     @Volatile private var screenProjection: MediaProjection? = null
     @Volatile private var screenDisplay: VirtualDisplay? = null
     @Volatile private var projectionCallback: MediaProjection.Callback? = null
+    @Volatile private var screenAudioRecord: AudioRecord? = null
+    @Volatile private var screenAudioRunning = false
+    @Volatile private var screenAudioThread: Thread? = null
 
     init {
         keyframeScope.launch {
@@ -223,6 +230,7 @@ internal class AndroidVideoCaptureEngine(
             override fun onStop() {
                 if (screenProjection !== projection) return
                 screenProjection = null
+                stopScreenAudio()
                 screenDisplay?.release()
                 screenDisplay = null
                 screenEncoder?.stop()
@@ -245,6 +253,13 @@ internal class AndroidVideoCaptureEngine(
                 null,
                 handler
             ) ?: error("Android could not create the virtual display.")
+            try {
+                startScreenAudio(projection)
+            } catch (audioError: Throwable) {
+                // Screen video stays active if a source app or device forbids playback capture.
+                store.error = "Screen video is active, but system audio capture is unavailable: " +
+                    audioError.message.orEmpty()
+            }
         } catch (error: Throwable) {
             stopScreenShare(notify = false)
             throw error
@@ -253,6 +268,7 @@ internal class AndroidVideoCaptureEngine(
 
     @Synchronized
     fun stopScreenShare(notify: Boolean = false) {
+        stopScreenAudio()
         val projection = screenProjection
         screenProjection = null
 
@@ -271,6 +287,104 @@ internal class AndroidVideoCaptureEngine(
 
         runCatching { projection?.stop() }
         if (notify) onScreenStopped()
+    }
+
+    /**
+     * Captures permitted application/game playback from the same user-approved MediaProjection.
+     * Android requires API 29+, RECORD_AUDIO, and the source app's playback-capture policy.
+     * Failure is non-fatal: video sharing continues without system audio.
+     */
+    private fun startScreenAudio(projection: MediaProjection) {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "System audio sharing requires Android 10 or later."
+        }
+        stopScreenAudio()
+        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build()
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(48_000)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
+        val minimum = AudioRecord.getMinBufferSize(
+            48_000, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        check(minimum > 0) { "Android could not determine the system audio buffer size ($minimum)." }
+        val record = AudioRecord.Builder()
+            .setAudioFormat(format)
+            .setAudioPlaybackCaptureConfig(captureConfig)
+            .setBufferSizeInBytes(maxOf(minimum, 1920 * 2))
+            .build()
+        check(record.state == AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            "Android could not initialize system audio capture."
+        }
+        try {
+            record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "Android did not start system audio capture."
+            }
+        } catch (failure: Throwable) {
+            record.release()
+            throw failure
+        }
+
+        screenAudioRecord = record
+        screenAudioRunning = true
+        screenAudioThread = Thread({
+            val samples = ShortArray(1920) // 20 ms of 48 kHz stereo PCM.
+            try {
+                while (screenAudioRunning) {
+                    var offset = 0
+                    while (offset < samples.size && screenAudioRunning) {
+                        val count = record.read(
+                            samples, offset, samples.size - offset, AudioRecord.READ_BLOCKING
+                        )
+                        if (!screenAudioRunning) break
+                        if (count == AudioRecord.ERROR_DEAD_OBJECT ||
+                            count == AudioRecord.ERROR_INVALID_OPERATION
+                        ) {
+                            throw IllegalStateException("Android system audio recorder stopped ($count).")
+                        }
+                        check(count > 0) { "Android system audio read failed ($count)." }
+                        offset += count
+                    }
+                    if (screenAudioRunning && offset == samples.size) {
+                        store.sendScreenAudio(samples)
+                    }
+                    samples.fill(0)
+                }
+            } catch (failure: Throwable) {
+                if (screenAudioRunning) {
+                    store.error = "System audio sharing stopped; screen video will continue: " +
+                        failure.message.orEmpty()
+                }
+                screenAudioRunning = false
+            } finally {
+                samples.fill(0)
+            }
+        }, "KitcordScreenAudio").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    @Synchronized
+    private fun stopScreenAudio() {
+        screenAudioRunning = false
+        val record = screenAudioRecord
+        screenAudioRecord = null
+        runCatching { record?.stop() }
+        val worker = screenAudioThread
+        screenAudioThread = null
+        if (worker != null && worker !== Thread.currentThread()) {
+            // AudioRecord.stop() unblocks READ_BLOCKING; wait before releasing native buffers.
+            runCatching { worker.join() }
+        }
+        runCatching { record?.release() }
     }
 
     @Synchronized
