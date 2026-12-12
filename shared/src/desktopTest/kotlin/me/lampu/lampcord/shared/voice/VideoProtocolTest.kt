@@ -36,6 +36,28 @@ class VideoProtocolTest {
         assertNull(depacketize(VideoCodec.VP8, listOf(bytes(0x90, 0x80))))
     }
 
+    @Test fun h264PacketizationUsesSingleNalAndFuA() {
+        val start = bytes(0, 0, 0, 1)
+        val small = bytes(0x67, 1, 2)
+        val large = bytes(0x65, 10, 11, 12, 13, 14, 15, 16, 17)
+        val frame = start + small + start + large
+        val packets = packetizeH264(frame, maxPayloadSize = 5)!!
+        assertContentEquals(small, packets.first())
+        val fragments = packets.drop(1)
+        assertTrue(fragments.all { it.size <= 5 && (it[0].toInt() and 0x1f) == 28 })
+        assertTrue(fragments.first()[1].toInt() and 0x80 != 0)
+        assertTrue(fragments.last()[1].toInt() and 0x40 != 0)
+        assertTrue(fragments.drop(1).dropLast(1).all { it[1].toInt() and 0xc0 == 0 })
+
+        val reconstructedHeader = ((fragments.first()[0].toInt() and 0xe0) or
+            (fragments.first()[1].toInt() and 0x1f)).toByte()
+        val reconstructed = byteArrayOf(reconstructedHeader) +
+            fragments.flatMap { it.copyOfRange(2, it.size).toList() }.toByteArray()
+        assertContentEquals(large, reconstructed)
+        assertNull(packetizeH264(bytes(1, 2, 3)), "Annex-B start code is required")
+        assertNull(packetizeH264(frame, maxPayloadSize = 2))
+    }
+
     @Test fun jitterBufferReordersAcrossWrap() {
         val buffer = VideoJitterBuffer()
         val t = 1_000_000_000L
