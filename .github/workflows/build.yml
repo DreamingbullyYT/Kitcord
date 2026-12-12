@@ -1,0 +1,72 @@
+name: Kitcord Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which target to build
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - android
+          - linux
+      android-variant:
+        description: Android APK variant
+        required: true
+        default: debug
+        type: choice
+        options:
+          - debug
+          - release
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/**'
+      - '.github/actions/**'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'settings.gradle.kts'
+      - 'shared/**'
+      - 'androidApp/**'
+      - 'desktopApp/**'
+      - 'native/**'
+      - 'scripts/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kitcord-build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  android:
+    name: Android APK
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
+    uses: ./.github/workflows/reusable-android-build.yml
+    permissions:
+      contents: read
+    with:
+      variant: ${{ github.event_name == 'workflow_dispatch' && inputs.android-variant || 'debug' }}
+      upload-artifact: true
+      artifact-name: kitcord-android
+      cache-read-only: false
+    secrets:
+      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+  linux:
+    name: Linux AppImage
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    uses: ./.github/workflows/reusable-desktop-linux.yml
+    permissions:
+      contents: read
+    with:
+      upload-artifact: true
+      artifact-prefix: kitcord-
+      cache-read-only: false
+    secrets:
+      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
