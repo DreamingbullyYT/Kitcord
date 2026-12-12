@@ -180,6 +180,7 @@ class VoiceStore(
         publishingStreamKey = key
         screenShareEnabled = true
         screenShareConnection = VoiceConnectionStatus(key, VoicePhase.CONNECTING)
+        currentVoiceState = currentVoiceState?.copy(self_stream = true)
         scope.launch {
             gatewayManager.sendPayload(GatewayPayload(op = 18, d = buildJsonObject {
                 put("type", if (channel.guild_id == null) "call" else "guild")
@@ -275,6 +276,7 @@ class VoiceStore(
     private fun stopLocal() {
         cameraEnabled = false
         voiceGatewayManager.setCameraEnabled(false)
+        stopScreenShareLocal()
         stopStreamLocal()
         activeChannel?.let { channel -> userStore.currentUser.value?.id?.let { voiceStates[channel.guild_id ?: "@me"]?.remove(it) } }
         activeChannel = null
@@ -375,29 +377,58 @@ class VoiceStore(
                 if (activeChannel?.id == id) stopLocal()
             }
             "STREAM_CREATE", "STREAM_UPDATE" -> {
-                if (value["stream_key"]?.jsonPrimitive?.content != watchedStream) return
-                streamPaused = value["paused"]?.jsonPrimitive?.booleanOrNull == true
-                value["rtc_server_id"]?.jsonPrimitive?.contentOrNull?.let { streamServerId = it }
-                value["rtc_channel_id"]?.jsonPrimitive?.contentOrNull?.let { streamRtcChannelId = it }
-                connectStream()
+                val key = value["stream_key"]?.jsonPrimitive?.contentOrNull ?: return
+                if (key == watchedStream) {
+                    streamPaused = value["paused"]?.jsonPrimitive?.booleanOrNull == true
+                    value["rtc_server_id"]?.jsonPrimitive?.contentOrNull?.let { streamServerId = it }
+                    value["rtc_channel_id"]?.jsonPrimitive?.contentOrNull?.let { streamRtcChannelId = it }
+                    connectStream()
+                }
+                if (key == publishingStreamKey) {
+                    value["rtc_server_id"]?.jsonPrimitive?.contentOrNull?.let { publishingServerId = it }
+                    value["rtc_channel_id"]?.jsonPrimitive?.contentOrNull?.let { publishingRtcChannelId = it }
+                    connectPublisher()
+                }
             }
             "STREAM_SERVER_UPDATE" -> {
-                if (value["stream_key"]?.jsonPrimitive?.content != watchedStream) return
+                val key = value["stream_key"]?.jsonPrimitive?.contentOrNull ?: return
                 val endpoint = value["endpoint"]?.jsonPrimitive?.contentOrNull
-                if (endpoint == null) {
-                    streamServer = null
-                    connectedStream = null
-                    voiceGatewayManager.stopStream()
-                    return
+                if (key == watchedStream) {
+                    if (endpoint == null) {
+                        streamServer = null
+                        connectedStream = null
+                        voiceGatewayManager.stopStream()
+                    } else {
+                        streamServer = endpoint to (value["token"]?.jsonPrimitive?.contentOrNull ?: return)
+                        connectStream()
+                    }
                 }
-                streamServer = endpoint to (value["token"]?.jsonPrimitive?.contentOrNull ?: return)
-                connectStream()
+                if (key == publishingStreamKey) {
+                    if (endpoint == null) {
+                        publishingServer = null
+                        connectedPublisher = null
+                        voiceGatewayManager.stopScreenShare()
+                    } else {
+                        publishingServer = endpoint to (value["token"]?.jsonPrimitive?.contentOrNull ?: return)
+                        connectPublisher()
+                    }
+                }
             }
             "STREAM_DELETE" -> {
-                if (value["stream_key"]?.jsonPrimitive?.content != watchedStream) return
-                stopStreamLocal()
+                val key = value["stream_key"]?.jsonPrimitive?.contentOrNull ?: return
                 val reason = value["reason"]?.jsonPrimitive?.contentOrNull
-                if (reason != null && reason != "user_requested" && reason != "stream_ended") error = "The stream is no longer available ($reason)."
+                if (key == watchedStream) {
+                    stopStreamLocal()
+                    if (reason != null && reason != "user_requested" && reason != "stream_ended") {
+                        error = "The stream is no longer available ($reason)."
+                    }
+                }
+                if (key == publishingStreamKey) {
+                    stopScreenShareLocal()
+                    if (reason != null && reason != "user_requested" && reason != "stream_ended") {
+                        error = "Screen sharing stopped ($reason)."
+                    }
+                }
             }
             "READY_SUPPLEMENTAL" -> seedGuilds(value)
             "GUILD_CREATE" -> seedGuild(value)
@@ -448,6 +479,7 @@ class VoiceStore(
             val moved = guildStore.allGuildChannels.value[state.channel_id] ?: Channel(state.channel_id, 2, state.guild_id)
             activeChannel = moved
             readStateStore.setVoiceChannel(moved.id)
+            stopScreenShareLocal()
             stopStreamLocal()
             connectedServer = null
             voiceGatewayManager.disconnect()
