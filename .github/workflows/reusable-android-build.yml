@@ -184,13 +184,13 @@ jobs:
           mkdir -p dist
           if [[ "$BUILD_VARIANT" == "release" ]]; then
             primary="$(ls androidApp/build/outputs/apk/"$BUILD_VARIANT"/*universal*.apk 2>/dev/null | head -n 1 || ls androidApp/build/outputs/apk/"$BUILD_VARIANT"/*.apk | head -n 1)"
-            output="dist/lampcord-android-${APP_VERSION}.apk"
+            output="dist/kitcord-android-${APP_VERSION}.apk"
             cp "$primary" "$output"
             for f in "${files[@]}"; do
               cp "$f" "dist/"
             done
           else
-            output="dist/lampcord-android-${APP_VERSION}-debug.apk"
+            output="dist/kitcord-android-${APP_VERSION}-debug.apk"
             cp "${files[0]}" "$output"
           fi
           echo "path=$output" >> "$GITHUB_OUTPUT"
