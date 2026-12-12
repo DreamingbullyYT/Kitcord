@@ -288,6 +288,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
             isPublisher -> mutablePublisherStatus
             isStream -> mutableStreamStatus
             else -> mutableStatus
+        }
         @Volatile var muted = false
         @Volatile var deafened = false
         @Volatile var audio: VoiceAudio? = null
