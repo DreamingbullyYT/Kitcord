@@ -110,7 +110,7 @@ jobs:
             if [[ "$key" == "appVersion" ]]; then version="$value"; break; fi
           done < gradle.properties
           [[ -n "$VERSION_OVERRIDE" ]] && version="$VERSION_OVERRIDE"
-          source="dist/Kitcord.AppImage"
+          source="dist/Lampcord.AppImage"
           test -f "$source" || { echo "Linux AppImage was not produced" >&2; exit 1; }
           output="dist/kitcord-desktop-linux-x64-${version}.AppImage"
           mv "$source" "$output"
