@@ -445,7 +445,7 @@ public:
             PW_KEY_MEDIA_ROLE, "Screen",
             PW_KEY_TARGET_OBJECT, target.c_str(),
             nullptr);
-        stream_ = stream_new(core_, "Kitcord Screen Capture", properties);
+        stream_ = pw_stream_new(core_, "Kitcord Screen Capture", properties);
         require(stream_ != nullptr, "Could not create the PipeWire capture stream.");
 
         pw_stream_events events{};
@@ -638,12 +638,12 @@ private:
 
     void closePipeWire() {
         if (pwThreadLoop_) {
-            if (pw_stream_) {
+            if (stream_) {
                 pw_thread_loop_lock(pwThreadLoop_);
-                pw_stream_disconnect(pw_stream_);
+                pw_stream_disconnect(stream_);
                 spa_hook_remove(&streamListener_);
-                pw_stream_destroy(pw_stream_);
-                pw_stream_ = nullptr;
+                pw_stream_destroy(stream_);
+                stream_ = nullptr;
                 pw_thread_loop_unlock(pwThreadLoop_);
             }
             if (loopStarted_) {
