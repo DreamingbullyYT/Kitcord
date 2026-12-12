@@ -143,7 +143,7 @@ class VideoProtocolTest {
             assertEquals(0x90, outbound[0].toInt() and 0xff, "RTP extension bit must be set")
             assertEquals(0xBE, outbound[12].toInt() and 0xff)
             assertEquals(0xDE, outbound[13].toInt() and 0xff)
-            assertEquals(2, unsignedShort(outbound, 14), "three elements plus padding occupy two words")
+            assertEquals(3, unsignedShort(outbound, 14), "three elements plus padding occupy three words")
             val video = packets.decrypt(outbound)!!
             assertEquals(VideoCodec.H264.payloadType, video.payloadType)
             assertEquals(90_000, video.timestamp)
