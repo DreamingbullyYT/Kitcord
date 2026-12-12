@@ -5,7 +5,7 @@
 <h1 align="center">Lampcord</h1>
 
 <p align="center">
-  <strong>A lightweight, Material 3 Expressive Discord client for Android, iOS, and desktop</strong>
+  <strong>A lightweight, Material 3 Expressive Discord client for Android and Linux</strong>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 ## <img src="assets/readme/icons/features.svg" width="32" height="32" align="absmiddle" alt="" /> Features
 
 - Native, fast Discord experience built with Compose Multiplatform
-- Android, iOS, Windows, macOS, and Linux support
+- Android and Linux support
 - Material 3 Expressive design with custom themes, Matugen color sync, and font selection
 - Real-time chat, gateway sync, markdown, code highlighting, reactions, replies, edits, pins, and threads
 - Native DAVE voice protocol, voice channels, in-call controls, video calling, and screen share rendering
@@ -48,35 +48,14 @@
   <a href="https://github.com/l6t9/Lampcord/releases/tag/nightly"><img alt="Download Lampcord for Android (Nightly)" src="assets/badges/platform/android-nightly.svg"></a>
 </p>
 
-<h3>Windows</h3>
-<p><sub>Windows 10+ · x64</sub></p>
-<p>
-  <a href="https://github.com/l6t9/Lampcord/releases/download/stable/lampcord-desktop-windows-x64.zip"><img alt="Download Lampcord for Windows (Stable)" src="assets/badges/platform/windows-portable.svg"></a>
-  <a href="https://github.com/l6t9/Lampcord/releases/tag/nightly"><img alt="Download Lampcord for Windows (Nightly)" src="assets/badges/platform/windows-installer.svg"></a>
-</p>
-
 <h3>Linux</h3>
+
 <p><sub>x86_64 · AppImage or packages</sub></p>
 <p>
   <a href="https://github.com/l6t9/Lampcord/releases/download/stable/lampcord-desktop-linux-x64.AppImage"><img alt="Download Lampcord for Linux (AppImage)" src="assets/badges/platform/linux-appimage.svg"></a>
   <a href="https://aur.archlinux.org/packages/lampcord-bin"><img alt="Install Lampcord from AUR" src="assets/badges/platform/linux-aur.svg"></a>
 </p>
 <p><sub>Nightly Linux builds are available on the <a href="https://github.com/l6t9/Lampcord/releases/tag/nightly">nightly release page</a>.</sub></p>
-
-<h3>macOS</h3>
-<p><sub>macOS 12+ · unsigned DMG</sub></p>
-<p>
-  <a href="https://github.com/l6t9/Lampcord/releases/download/stable/lampcord-desktop-macos-arm64.dmg"><img alt="Download Lampcord for macOS Apple Silicon (Stable)" src="assets/badges/platform/macos-apple-silicon.svg"></a>
-  <a href="https://github.com/l6t9/Lampcord/releases/download/stable/lampcord-desktop-macos-x64.dmg"><img alt="Download Lampcord for macOS Intel (Stable)" src="assets/badges/platform/macos-intel.svg"></a>
-</p>
-<p><sub>The macOS DMG is unsigned. After download, macOS may require <code>xattr -d com.apple.quarantine</code> before first launch.</sub></p>
-
-<h3>iOS</h3>
-<p><sub>iPhone &amp; iPad · iOS 17+ · unsigned IPA</sub></p>
-<p>
-  <a href="https://github.com/l6t9/Lampcord/releases/download/stable/lampcord-ios.ipa"><img alt="Download Lampcord for iOS" src="assets/badges/platform/ios-ipa.svg"></a>
-</p>
-<p><sub>Sideload with AltStore, SideStore, TrollStore, or Sideloadly.</sub></p>
 
 <h3>All releases</h3>
 <p>
@@ -104,7 +83,7 @@
 
 | Target | Command | Notes |
 | --- | --- | --- |
-| Desktop run | `./gradlew :desktopApp:run` | Linux, macOS, Windows |
+| Linux desktop run | `./gradlew :desktopApp:run` | Linux only |
 | Android debug | `./gradlew :androidApp:assembleDebug` | Requires Android SDK |
 | Android release | `./gradlew :androidApp:assembleRelease` | Requires signing config |
 
@@ -114,11 +93,7 @@
 | Target | Command | Notes |
 | --- | --- | --- |
 | Linux AppImage | `./gradlew :desktopApp:createAppImageLocal` |  |
-| macOS DMG | `./gradlew :desktopApp:packageReleaseDmg` | macOS only, unsigned |
-| Windows distributable | `./gradlew :desktopApp:createDistributable` |  |
 
-> [!NOTE]
-> The macOS DMG is unsigned. After download, macOS may require `xattr -d com.apple.quarantine` before first launch.
 
 </details>
 
