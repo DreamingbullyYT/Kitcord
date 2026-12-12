@@ -26,14 +26,30 @@ internal object NativeDesktopCapture {
         var loaded = false
         if (System.getProperty("os.name").orEmpty().lowercase().contains("linux")) {
             try {
-                val name = System.mapLibraryName("lampcord_capture")
-                val resource = checkNotNull(javaClass.getResourceAsStream("/capture/$name")) {
-                    "Linux capture library is missing from this build."
+                val directory = Files.createTempDirectory("kitcord-capture-")
+                directory.toFile().deleteOnExit()
+                val manifest = checkNotNull(javaClass.getResourceAsStream("/capture/capture-libraries.txt")) {
+                    "Linux capture library manifest is missing from this build."
                 }
-                val file = Files.createTempFile("kitcord-capture-", name)
-                file.toFile().deleteOnExit()
-                resource.use { input -> Files.newOutputStream(file).use { output -> input.copyTo(output) } }
-                System.load(file.toAbsolutePath().toString())
+                val libraries = manifest.bufferedReader().useLines { lines ->
+                    lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                }
+                check(libraries.any { it == System.mapLibraryName("lampcord_capture") }) {
+                    "Linux capture library is missing from the packaged resource manifest."
+                }
+                for (library in libraries) {
+                    require(library.matches(Regex("[A-Za-z0-9._+-]+"))) {
+                        "Invalid native capture library name."
+                    }
+                    val resource = checkNotNull(javaClass.getResourceAsStream("/capture/$library")) {
+                        "Linux capture dependency is missing: $library"
+                    }
+                    val file = directory.resolve(library)
+                    resource.use { input -> Files.newOutputStream(file).use { output -> input.copyTo(output) } }
+                    file.toFile().deleteOnExit()
+                }
+                val library = directory.resolve(System.mapLibraryName("lampcord_capture"))
+                System.load(library.toAbsolutePath().toString())
                 loaded = true
             } catch (error: Throwable) {
                 failure = error.message ?: error::class.simpleName ?: "Unknown native capture error"

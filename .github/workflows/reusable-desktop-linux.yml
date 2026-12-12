@@ -86,6 +86,12 @@ jobs:
             --output tools/appimagetool.AppImage
           chmod +x tools/appimagetool.AppImage
 
+      - name: Test Linux voice and video capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :shared:desktopTest --no-daemon --no-build-cache --no-configuration-cache
+
       - name: Build Linux AppImage
         shell: bash
         env:

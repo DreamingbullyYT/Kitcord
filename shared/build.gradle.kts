@@ -44,7 +44,8 @@ val buildCaptureDesktop = tasks.register<Exec>("buildCaptureDesktop") {
 val packageVoiceDesktop = tasks.register<Sync>("packageVoiceDesktop") {
     dependsOn(buildVoiceDesktop, buildCaptureDesktop)
     from(voiceDesktopDir.map { it.dir("out") }) { include("*.so"); into("voice") }
-    from(captureDesktopDir.map { it.dir("out") }) { include("*.so"); into("capture") }
+    from(captureDesktopDir.map { it.dir("out") }) { include("*.so*"); into("capture") }
+    from(captureDesktopDir) { include("capture-libraries.txt"); into("capture") }
     into(layout.buildDirectory.dir("generated/voiceResources"))
 }
 
