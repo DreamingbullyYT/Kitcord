@@ -370,7 +370,11 @@ private class H264SurfaceEncoder(
                                     codecConfig = annexB(bytes)
                                 } else {
                                     var frame = annexB(bytes)
-                                    if (containsNal(frame, 5) && codecConfig.isNotEmpty() && !containsNal(frame, 7)) {
+                                    if (containsNal(frame, 5) && codecConfig.isNotEmpty() &&
+                                        (!containsNal(frame, 7) || !containsNal(frame, 8))
+                                    ) {
+                                        // H.264 decoders need both SPS and PPS before an IDR.
+                                        // Some encoders include one parameter set but omit the other.
                                         frame = codecConfig + frame
                                     }
                                     val timestamp90k = ((info.presentationTimeUs * 90L) / 1000L).toInt()

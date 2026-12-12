@@ -189,7 +189,9 @@ internal fun isKeyframe(codec: VideoCodec, frame: ByteArray): Boolean = when (co
         while (i + 3 < frame.size && !keyframe) {
             if (frame[i].toInt() == 0 && frame[i + 1].toInt() == 0 && frame[i + 2].toInt() == 1) {
                 val type = frame[i + 3].toInt() and 0x1f
-                keyframe = type == 5 || type == 7
+                // SPS (NAL type 7) is decoder configuration, not a random-access picture.
+                // Only an IDR slice (NAL type 5) can safely restart decoding after packet loss.
+                keyframe = type == 5
                 i += 3
             } else i++
         }

@@ -20,6 +20,8 @@ class VideoProtocolTest {
         assertContentEquals(start + sps + start + pps + start + bytes(0x65, 1, 2, 3, 4, 5) + start + slice, frame)
         assertTrue(isKeyframe(VideoCodec.H264, frame))
         assertFalse(isKeyframe(VideoCodec.H264, depacketize(VideoCodec.H264, listOf(slice))!!))
+        assertFalse(isKeyframe(VideoCodec.H264, start + sps),
+            "an SPS NAL without an IDR slice is not a keyframe")
         assertNull(depacketize(VideoCodec.H264, listOf(bytes(0x78, 0, 9, 1))))
         assertNull(depacketize(VideoCodec.H264, listOf(bytes(0x7d, 0x85, 1))))
         assertNull(depacketize(VideoCodec.H264, listOf(ByteArray(0))))
