@@ -61,13 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="kitcord-build-${RUN_NUMBER}"
-          gh release create "$tag" \\
-            --draft \\
-            --prerelease \\
-            --title "Kitcord test build #${RUN_NUMBER}" \\
-            --notes "Temporary CI build from commit ${SHA:0:12}. Not a stable release." \\
-            --target "$SHA" \\
-            --repo "$GH_REPO"
+          gh release create "$tag" --draft --prerelease --title "Kitcord test build #${RUN_NUMBER}" --notes "Temporary CI build from commit ${SHA:0:12}. Not a stable release." --target "$SHA" --repo "$GH_REPO"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   android:
