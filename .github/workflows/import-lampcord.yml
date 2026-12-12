@@ -1,0 +1,27 @@
+name: Import Lampcord upstream
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    if: github.event.head_commit.message == 'bootstrap: import Lampcord upstream'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout destination
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Fetch and import upstream history
+        env:
+          UPSTREAM_URL: https://github.com/l6t9/Lampcord.git
+        run: |
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch --no-tags upstream main
+          git push --force origin FETCH_HEAD:refs/heads/main
