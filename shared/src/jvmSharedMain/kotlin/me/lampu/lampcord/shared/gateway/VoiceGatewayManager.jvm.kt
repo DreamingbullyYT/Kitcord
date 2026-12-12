@@ -26,6 +26,13 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
+private data class OutboundVideoStream(
+    val ssrc: Int,
+    val rtxSsrc: Int,
+    val rid: String,
+    val quality: Int
+)
+
 actual class VoiceGatewayManager actual constructor(private val client: HttpClient, private val json: Json) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutableStatus = MutableStateFlow(VoiceConnectionStatus())
@@ -216,6 +223,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         private var packets: VoicePackets? = null
         @Volatile private var ws: DefaultClientWebSocketSession? = null
         private var ssrc = 0
+        private var outboundVideoStreams = emptyList<OutboundVideoStream>()
         private var mode = ""
         private var sequence = -1L
         @Volatile private var acknowledged = true
@@ -351,9 +359,27 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                                                     Logging.i("Voice", "DAVE disabled for this call; media stays transport-encrypted")
                                                 }
                                                 sendSpeaking(0)
+                                                val primaryVideo = outboundVideoStreams.firstOrNull()
                                                 send(12, buildJsonObject {
-                                                    put("audio_ssrc", ssrc.toLong() and 0xffffffffL); put("video_ssrc", 0); put("rtx_ssrc", 0)
-                                                    putJsonArray("streams") { }
+                                                    put("audio_ssrc", ssrc.toLong() and 0xffffffffL)
+                                                    put("video_ssrc", primaryVideo?.ssrc?.toLong()?.and(0xffffffffL) ?: 0L)
+                                                    put("rtx_ssrc", primaryVideo?.rtxSsrc?.toLong()?.and(0xffffffffL) ?: 0L)
+                                                    putJsonArray("streams") {
+                                                        outboundVideoStreams.forEach { stream ->
+                                                            add(buildJsonObject {
+                                                                put("type", "video")
+                                                                put("rid", stream.rid)
+                                                                put("ssrc", stream.ssrc.toLong() and 0xffffffffL)
+                                                                put("rtx_ssrc", stream.rtxSsrc.toLong() and 0xffffffffL)
+                                                                put("quality", stream.quality)
+                                                                put("active", false)
+                                                                put("max_framerate", 30)
+                                                                putJsonObject("max_resolution") {
+                                                                    put("type", "source"); put("width", 0); put("height", 0)
+                                                                }
+                                                            })
+                                                        }
+                                                    }
                                                 })
                                                 send(15, buildJsonObject { put("any", 100) })
                                                 // A stream viewer only plays the stream's audio, mixed into the call output.
@@ -489,6 +515,15 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         private suspend fun ready(data: JsonObject) {
             if (socket != null) throw VoiceFailure("Unexpected voice ready message")
             ssrc = data.getValue("ssrc").jsonPrimitive.content.toUInt().toInt()
+            outboundVideoStreams = if (isStream) emptyList() else data["streams"]?.jsonArray.orEmpty().mapNotNull { raw ->
+                val stream = raw as? JsonObject ?: return@mapNotNull null
+                if (stream["type"]?.jsonPrimitive?.contentOrNull != "video") return@mapNotNull null
+                val source = stream["ssrc"]?.jsonPrimitive?.contentOrNull?.toUIntOrNull()?.toInt() ?: return@mapNotNull null
+                val rid = stream["rid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val repair = stream["rtx_ssrc"]?.jsonPrimitive?.contentOrNull?.toUIntOrNull()?.toInt() ?: (source + 1)
+                val quality = stream["quality"]?.jsonPrimitive?.intOrNull ?: rid.toIntOrNull() ?: 100
+                OutboundVideoStream(source, repair, rid, quality)
+            }.sortedByDescending { it.quality }
             val modes = data.getValue("modes").jsonArray.map { it.jsonPrimitive.content }
             mode = when { AES_MODE in modes -> AES_MODE; XCHACHA_MODE in modes -> XCHACHA_MODE; else -> throw VoiceFailure("No supported voice transport encryption") }
             val port = data.getValue("port").jsonPrimitive.int.also { require(it in 1..65535) }
