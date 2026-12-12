@@ -317,6 +317,25 @@ extern "C" JNIEXPORT jbyteArray JNICALL JNI(encrypt)(JNIEnv* env, jobject, jlong
     });
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL JNI(encryptVideo)(JNIEnv* env, jobject, jlong handle, jint ssrc, jint codec, jbyteArray frame) {
+    return checked<jbyteArray>(env, nullptr, [&]() -> jbyteArray {
+        auto& v = voice(handle);
+        if (!v.ready) return nullptr;
+        if (codec < dave::VP8 || codec > dave::AV1) throw std::runtime_error("Unsupported DAVE video codec");
+        auto in = fromJavaBytes(env, frame);
+        if (in.empty()) throw std::runtime_error("Empty video frame");
+        auto selected = static_cast<dave::Codec>(codec);
+        v.encryptor->AssignSsrcToCodec(static_cast<uint32_t>(ssrc), selected);
+        Bytes out(v.encryptor->GetMaxCiphertextByteSize(dave::Video, in.size()));
+        size_t length = 0;
+        auto result = v.encryptor->Encrypt(dave::Video, static_cast<uint32_t>(ssrc),
+            {in.data(), in.size()}, {out.data(), out.size()}, &length);
+        if (result != dave::IEncryptor::Success) throw std::runtime_error("DAVE video encryption failed");
+        out.resize(length);
+        return array(env, out);
+    });
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL JNI(decrypt)(JNIEnv* env, jobject, jlong handle, jstring user, jbyteArray frame, jboolean video) {
     return checked<jbyteArray>(env, nullptr, [&]() -> jbyteArray {
         auto& v = voice(handle);
