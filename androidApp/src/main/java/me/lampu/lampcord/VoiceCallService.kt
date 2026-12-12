@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.NotificationCompat
@@ -20,6 +21,9 @@ class VoiceCallService : Service() {
     private val store get() = getKoin().get<VoiceStore>()
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var videoCapture: AndroidVideoCaptureEngine? = null
+    @Volatile private var cameraCaptureRequested = false
+    @Volatile private var screenCaptureRequested = false
 
     override fun onCreate() {
         super.onCreate()
@@ -66,10 +70,108 @@ class VoiceCallService : Service() {
         when (intent?.action) {
             ACTION_MUTE -> store.toggleVoiceMute()
             ACTION_END -> { store.disconnectFromVoice(); stopSelf() }
+            VideoCaptureActions.CAMERA_START -> startCameraCapture()
+            VideoCaptureActions.CAMERA_STOP -> stopCameraCapture()
+            VideoCaptureActions.SCREEN_START -> startScreenCapture(intent)
+            VideoCaptureActions.SCREEN_STOP -> stopScreenCapture()
         }
         if (store.activeChannel == null) stopSelf()
-
         return START_NOT_STICKY
+    }
+
+    private fun captureEngine() = videoCapture ?: AndroidVideoCaptureEngine(
+        this,
+        store,
+        onError = { message ->
+            scope.launch {
+                store.error = message
+                if (cameraCaptureRequested) {
+                    videoCapture?.stopCamera()
+                    store.setCameraEnabled(false)
+                }
+                if (screenCaptureRequested) {
+                    videoCapture?.stopScreenShare()
+                    store.stopScreenShare()
+                }
+                cameraCaptureRequested = false
+                screenCaptureRequested = false
+                updateForegroundTypes()
+            }
+        },
+        onScreenStopped = {
+            scope.launch {
+                if (store.screenShareEnabled) store.stopScreenShare()
+                screenCaptureRequested = false
+                updateForegroundTypes()
+            }
+        }
+    ).also { videoCapture = it }
+
+    private fun startCameraCapture() {
+        cameraCaptureRequested = true
+        updateForegroundTypes()
+        try {
+            captureEngine().startCamera()
+        } catch (error: Throwable) {
+            cameraCaptureRequested = false
+            store.setCameraEnabled(false)
+            store.error = "Could not start the camera: " + error.message.orEmpty()
+            updateForegroundTypes()
+        }
+    }
+
+    private fun stopCameraCapture() {
+        cameraCaptureRequested = false
+        videoCapture?.stopCamera()
+        store.setCameraEnabled(false)
+        updateForegroundTypes()
+    }
+
+    private fun startScreenCapture(intent: Intent) {
+        val resultCode = intent.getIntExtra(VideoCaptureActions.EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+        @Suppress("DEPRECATION")
+        val data = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(VideoCaptureActions.EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            intent.getParcelableExtra(VideoCaptureActions.EXTRA_RESULT_DATA)
+        }
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            store.error = "Android did not return screen-capture permission."
+            store.stopScreenShare()
+            return
+        }
+        screenCaptureRequested = true
+        updateForegroundTypes()
+        try {
+            captureEngine().startScreenShare(resultCode, data)
+        } catch (error: Throwable) {
+            screenCaptureRequested = false
+            store.stopScreenShare()
+            store.error = "Could not start screen sharing: " + error.message.orEmpty()
+            updateForegroundTypes()
+        }
+    }
+
+    private fun stopScreenCapture() {
+        screenCaptureRequested = false
+        videoCapture?.stopScreenShare()
+        store.stopScreenShare()
+        updateForegroundTypes()
+    }
+
+    private fun updateForegroundTypes() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (Build.VERSION.SDK_INT >= 30 && cameraCaptureRequested) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
+            if (screenCaptureRequested) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            startForeground(NotificationIds.VOICE_SESSION, notification(), types)
+        } else {
+            startForeground(NotificationIds.VOICE_SESSION, notification())
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -78,6 +180,8 @@ class VoiceCallService : Service() {
     }
 
     override fun onDestroy() {
+        videoCapture?.stopAll()
+        videoCapture = null
         scope.cancel()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null

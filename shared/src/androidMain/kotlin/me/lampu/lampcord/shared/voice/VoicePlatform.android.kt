@@ -3,6 +3,9 @@ package me.lampu.lampcord.shared.voice
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
+import androidx.core.content.ContextCompat
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,3 +59,80 @@ actual fun stopVoiceSession() {
 
 actual fun notifyIncomingCall(channelId: String?) =
     IncomingCallNotifier.notifyIncomingCall(channelId)
+
+object VideoCaptureActions {
+    const val CAMERA_START = "me.lampu.lampcord.video.CAMERA_START"
+    const val CAMERA_STOP = "me.lampu.lampcord.video.CAMERA_STOP"
+    const val SCREEN_START = "me.lampu.lampcord.video.SCREEN_START"
+    const val SCREEN_STOP = "me.lampu.lampcord.video.SCREEN_STOP"
+    const val EXTRA_RESULT_CODE = "me.lampu.lampcord.video.RESULT_CODE"
+    const val EXTRA_RESULT_DATA = "me.lampu.lampcord.video.RESULT_DATA"
+}
+
+@Composable
+actual fun rememberVoiceCaptureActions(voiceStore: VoiceStore): VoiceCaptureActions {
+    val context = LocalContext.current
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && voiceStore.isVoiceConnected) {
+            voiceStore.setCameraEnabled(true)
+            val intent = Intent().setClassName(context.packageName, "me.lampu.lampcord.VoiceCallService")
+                .setAction(VideoCaptureActions.CAMERA_START)
+            ContextCompat.startForegroundService(context, intent)
+        } else if (!granted) {
+            voiceStore.error = "Camera permission is required to send video."
+        }
+    }
+    val projectionManager = remember { context.getSystemService(MediaProjectionManager::class.java) }
+    val screenPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null && voiceStore.isVoiceConnected) {
+            voiceStore.startScreenShare()
+            val intent = Intent().setClassName(context.packageName, "me.lampu.lampcord.VoiceCallService")
+                .setAction(VideoCaptureActions.SCREEN_START)
+                .putExtra(VideoCaptureActions.EXTRA_RESULT_CODE, result.resultCode)
+                .putExtra(VideoCaptureActions.EXTRA_RESULT_DATA, data)
+            ContextCompat.startForegroundService(context, intent)
+        } else if (voiceStore.screenShareEnabled) {
+            voiceStore.stopScreenShare()
+        }
+    }
+
+    val toggleCamera: () -> Unit = {
+        if (!voiceStore.isVoiceConnected) {
+            voiceStore.error = "Join a voice call before enabling your camera."
+        } else if (voiceStore.cameraEnabled) {
+            voiceStore.setCameraEnabled(false)
+            val intent = Intent().setClassName(context.packageName, "me.lampu.lampcord.VoiceCallService")
+                .setAction(VideoCaptureActions.CAMERA_STOP)
+            context.startService(intent)
+        } else if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            voiceStore.setCameraEnabled(true)
+            val intent = Intent().setClassName(context.packageName, "me.lampu.lampcord.VoiceCallService")
+                .setAction(VideoCaptureActions.CAMERA_START)
+            ContextCompat.startForegroundService(context, intent)
+        } else {
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    val toggleScreen: () -> Unit = {
+        if (voiceStore.screenShareEnabled) {
+            voiceStore.stopScreenShare()
+            val intent = Intent().setClassName(context.packageName, "me.lampu.lampcord.VoiceCallService")
+                .setAction(VideoCaptureActions.SCREEN_STOP)
+            context.startService(intent)
+        } else if (!voiceStore.isVoiceConnected) {
+            voiceStore.error = "Join a voice call before sharing your screen."
+        } else {
+            screenPermission.launch(projectionManager.createScreenCaptureIntent())
+        }
+    }
+
+    return VoiceCaptureActions(
+        supported = true,
+        cameraEnabled = voiceStore.cameraEnabled,
+        screenShareEnabled = voiceStore.screenShareEnabled,
+        onToggleCamera = toggleCamera,
+        onToggleScreenShare = toggleScreen
+    )
+}
