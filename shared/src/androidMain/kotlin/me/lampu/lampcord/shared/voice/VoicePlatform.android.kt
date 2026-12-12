@@ -74,7 +74,7 @@ actual fun rememberVoiceCaptureActions(voiceStore: VoiceStore): VoiceCaptureActi
     val context = LocalContext.current
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && voiceStore.isVoiceConnected) {
-            voiceStore.setCameraEnabled(true)
+            voiceStore.setCameraTransmissionEnabled(true)
             val intent = Intent().setClassName(context.packageName, "me.lampu.lampcord.VoiceCallService")
                 .setAction(VideoCaptureActions.CAMERA_START)
             ContextCompat.startForegroundService(context, intent)
@@ -101,12 +101,12 @@ actual fun rememberVoiceCaptureActions(voiceStore: VoiceStore): VoiceCaptureActi
         if (!voiceStore.isVoiceConnected) {
             voiceStore.error = "Join a voice call before enabling your camera."
         } else if (voiceStore.cameraEnabled) {
-            voiceStore.setCameraEnabled(false)
+            voiceStore.setCameraTransmissionEnabled(false)
             val intent = Intent().setClassName(context.packageName, "me.lampu.lampcord.VoiceCallService")
                 .setAction(VideoCaptureActions.CAMERA_STOP)
             context.startService(intent)
         } else if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            voiceStore.setCameraEnabled(true)
+            voiceStore.setCameraTransmissionEnabled(true)
             val intent = Intent().setClassName(context.packageName, "me.lampu.lampcord.VoiceCallService")
                 .setAction(VideoCaptureActions.CAMERA_START)
             ContextCompat.startForegroundService(context, intent)

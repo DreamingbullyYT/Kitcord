@@ -31,7 +31,15 @@ class VoiceCallService : Service() {
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, getString(R.string.notification_channel_voice_calls), NotificationManager.IMPORTANCE_LOW)
         )
-        startForeground(NotificationIds.VOICE_SESSION, notification())
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                NotificationIds.VOICE_SESSION,
+                notification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(NotificationIds.VOICE_SESSION, notification())
+        }
         wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lampcord:VoiceCall").also { it.acquire() }
         @Suppress("DEPRECATION")
         val wifiMode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
@@ -87,7 +95,7 @@ class VoiceCallService : Service() {
                 store.error = message
                 if (cameraCaptureRequested) {
                     videoCapture?.stopCamera()
-                    store.setCameraEnabled(false)
+                    store.setCameraTransmissionEnabled(false)
                 }
                 if (screenCaptureRequested) {
                     videoCapture?.stopScreenShare()
@@ -114,7 +122,7 @@ class VoiceCallService : Service() {
             captureEngine().startCamera()
         } catch (error: Throwable) {
             cameraCaptureRequested = false
-            store.setCameraEnabled(false)
+            store.setCameraTransmissionEnabled(false)
             store.error = "Could not start the camera: " + error.message.orEmpty()
             updateForegroundTypes()
         }
@@ -123,7 +131,7 @@ class VoiceCallService : Service() {
     private fun stopCameraCapture() {
         cameraCaptureRequested = false
         videoCapture?.stopCamera()
-        store.setCameraEnabled(false)
+        store.setCameraTransmissionEnabled(false)
         updateForegroundTypes()
     }
 

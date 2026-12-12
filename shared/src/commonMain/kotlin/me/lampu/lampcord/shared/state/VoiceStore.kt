@@ -306,7 +306,7 @@ class VoiceStore(
         updateMute()
     }
 
-    fun setCameraEnabled(enabled: Boolean) {
+    fun setCameraTransmissionEnabled(enabled: Boolean) {
         if (enabled && !isVoiceConnected) {
             error = "Join a voice call before enabling your camera."
             return
