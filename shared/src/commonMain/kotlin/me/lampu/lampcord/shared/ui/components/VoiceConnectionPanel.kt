@@ -20,13 +20,14 @@ import me.lampu.lampcord.shared.state.*
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.utils.getPlatformName
 import me.lampu.lampcord.shared.voice.rememberVoiceJoin
+import me.lampu.lampcord.shared.voice.rememberVoiceCaptureActions
 import org.koin.compose.koinInject
 
 @Composable
 fun VoiceConnectionPanel(voiceStore: VoiceStore = koinInject(), userStore: UserStore = koinInject()) {
     val channel = voiceStore.activeChannel ?: return
     var showVerification by remember { mutableStateOf(false) }
-    var showScreenshareDialog by remember { mutableStateOf(false) }
+    val captureActions = rememberVoiceCaptureActions(voiceStore)
     val secure = voiceStore.connection.phase == VoicePhase.SECURE
     val status = voiceStatusText(voiceStore)
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -44,8 +45,19 @@ fun VoiceConnectionPanel(voiceStore: VoiceStore = koinInject(), userStore: UserS
             IconButton(onClick = voiceStore::toggleVoiceDeaf) {
                 Icon(if (voiceStore.selfDeafened) Icons.Filled.HeadsetOff() else Icons.Filled.Headphones(), if (voiceStore.selfDeafened) "Undeafen" else "Deafen")
             }
-            IconButton(onClick = { showScreenshareDialog = true }) {
-                Icon(Icons.Filled.ScreenShare(), "Share your screen")
+            IconButton(
+                onClick = captureActions.onToggleCamera,
+                enabled = captureActions.supported && voiceStore.isVoiceConnected
+            ) {
+                Icon(Icons.Filled.Videocam(), if (captureActions.cameraEnabled) "Turn off camera" else "Turn on camera",
+                    tint = if (captureActions.cameraEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(
+                onClick = captureActions.onToggleScreenShare,
+                enabled = captureActions.supported && voiceStore.isVoiceConnected
+            ) {
+                Icon(Icons.Filled.ScreenShare(), if (captureActions.screenShareEnabled) "Stop sharing" else "Share your screen",
+                    tint = if (captureActions.screenShareEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (getPlatformName() == "android") {
                 IconButton(onClick = voiceStore::toggleSpeaker) {
@@ -59,17 +71,6 @@ fun VoiceConnectionPanel(voiceStore: VoiceStore = koinInject(), userStore: UserS
         }
     }
     if (showVerification) DaveVerificationDialog(voiceStore) { showVerification = false }
-    if (showScreenshareDialog) AlertDialog(
-        onDismissRequest = { showScreenshareDialog = false },
-        title = { Text("Screensharing & Viewing") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Screensharing and stream viewing capabilities are currently being configured for Lampcord.")
-                Text("Following the Discord connection standards and modern desktop setups (like Serein), outbound video streaming uses platform-native capture pipelines and H.264 video encoders with DAVE end-to-end media encryption filters.", style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = { TextButton(onClick = { showScreenshareDialog = false }) { Text("OK") } }
-    )
 }
 
 @Composable

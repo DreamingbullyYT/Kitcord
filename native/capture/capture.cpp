@@ -23,6 +23,7 @@
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -446,15 +447,15 @@ public:
         stream_ = pw_stream_new(core_, "Kitcord Screen Capture", properties);
         require(stream_ != nullptr, "Could not create the PipeWire capture stream.");
 
-        static const pw_stream_events events = {
-            PW_VERSION_STREAM_EVENTS,
-            .state_changed = onStateChanged,
-            .param_changed = onParamChanged,
-            .process = onProcess
-        };
+        pw_stream_events events{};
+        events.version = PW_VERSION_STREAM_EVENTS;
+        events.state_changed = onStateChanged;
+        events.param_changed = onParamChanged;
+        events.process = onProcess;
         pw_stream_add_listener(stream_, &streamListener_, &events, this);
 
         require(pw_thread_loop_start(pwThreadLoop_) == 0, "Could not start the PipeWire event loop.");
+        loopStarted_ = true;
         pw_thread_loop_lock(pwThreadLoop_);
         uint8_t podBuffer[1024];
         spa_pod_builder builder = SPA_POD_BUILDER_INIT(podBuffer, sizeof(podBuffer));
@@ -644,7 +645,10 @@ private:
                 pw_stream_ = nullptr;
                 pw_thread_loop_unlock(pwThreadLoop_);
             }
-            pw_thread_loop_stop(pwThreadLoop_);
+            if (loopStarted_) {
+                pw_thread_loop_stop(pwThreadLoop_);
+                loopStarted_ = false;
+            }
         }
         if (core_) { pw_core_disconnect(core_); core_ = nullptr; }
         if (context_) { pw_context_destroy(context_); context_ = nullptr; }
@@ -661,6 +665,7 @@ private:
     GDBusConnection* bus_ = nullptr;
     std::string sessionPath_;
     pw_thread_loop* pwThreadLoop_ = nullptr;
+    bool loopStarted_ = false;
     pw_context* context_ = nullptr;
     pw_core* core_ = nullptr;
     pw_stream* stream_ = nullptr;
