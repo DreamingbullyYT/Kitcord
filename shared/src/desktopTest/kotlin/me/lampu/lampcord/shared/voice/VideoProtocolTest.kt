@@ -130,17 +130,27 @@ class VideoProtocolTest {
             assertEquals(listOf(99, 100), listOf(estimate.int, estimate.int))
             assertNull(packets.estimatedBitrate(20_000_000, emptyList()))
 
-            val header = ByteBuffer.allocate(12).put(0x80.toByte()).put((0x80 or VideoCodec.H264.payloadType).toByte())
-                .putShort(5).putInt(90_000).putInt(43).array()
-            val nonce = ByteArray(if (aes) 12 else 24).also { it[3] = 1 }
             val payload = bytes(0x65, 1, 2, 3)
-            val packet = header + NativeVoice.aead(true, aes, key, nonce, header, payload)!! + nonce.copyOf(4)
-            val video = packets.decrypt(packet)!!
+            val outbound = packets.encryptVideoPacket(
+                ssrc = 43,
+                payloadType = VideoCodec.H264.payloadType,
+                timestamp = 90_000,
+                marker = true,
+                payload = payload,
+                rid = "100",
+                screenContent = true
+            )
+            assertEquals(0x90, outbound[0].toInt() and 0xff, "RTP extension bit must be set")
+            assertEquals(0xBE, outbound[12].toInt() and 0xff)
+            assertEquals(0xDE, outbound[13].toInt() and 0xff)
+            assertEquals(2, unsignedShort(outbound, 14), "three elements plus padding occupy two words")
+            val video = packets.decrypt(outbound)!!
             assertEquals(VideoCodec.H264.payloadType, video.payloadType)
             assertEquals(90_000, video.timestamp)
             assertTrue(video.marker)
             assertContentEquals(payload, video.frame)
-            assertNull(VoicePackets(key.copyOf(), aes, 7).decrypt(packet), "audio-only transports reject video")
+            assertEquals(43, video.ssrc)
+            assertNull(VoicePackets(key.copyOf(), aes, 7).decrypt(outbound), "audio-only transports reject video")
             packets.close()
         }
     }

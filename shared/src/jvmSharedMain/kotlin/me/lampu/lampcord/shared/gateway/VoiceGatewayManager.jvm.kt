@@ -563,7 +563,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                         add(buildJsonObject {
                             put("name", codec.name); put("type", "video"); put("priority", codec.priority)
                             put("payload_type", codec.payloadType); put("rtx_payload_type", codec.rtxPayloadType)
-                            put("encode", false); put("decode", true)
+                            put("encode", codec == VideoCodec.H264); put("decode", true)
                         })
                     }
                 }

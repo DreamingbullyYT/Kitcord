@@ -135,17 +135,50 @@ internal class VoicePackets(
         return encryptPacket(header, body.array())
     }
 
-    /** Encrypts one already-packetized video RTP payload using the negotiated transport AEAD. */
-    fun encryptVideoPacket(ssrc: Int, payloadType: Int, timestamp: Int, marker: Boolean, payload: ByteArray): ByteArray {
+    /** Encrypts one already-packetized video RTP payload using Discord's RTP-size AEAD layout. */
+    fun encryptVideoPacket(
+        ssrc: Int,
+        payloadType: Int,
+        timestamp: Int,
+        marker: Boolean,
+        payload: ByteArray,
+        rid: String = "100",
+        screenContent: Boolean = false
+    ): ByteArray {
+        check(counter <= 0xffffffffL) { "Voice transport nonce exhausted; reconnect required" }
         require(VideoCodec.forPayload(payloadType) != null) { "Unsupported video RTP payload type" }
         require(payload.isNotEmpty()) { "Empty video RTP payload" }
+        require(rid.isNotBlank() && rid.toByteArray(Charsets.US_ASCII).size in 1..16) { "Invalid RTP stream id" }
+
         val sequence = videoSequences.getOrPut(ssrc) { SecureRandom().nextInt(65536) }
         videoSequences[ssrc] = (sequence + 1) and 0xffff
         val second = payloadType or if (marker) 0x80 else 0
-        val header = ByteBuffer.allocate(12)
-            .put(0x80.toByte()).put(second.toByte())
-            .putShort(sequence.toShort()).putInt(timestamp).putInt(ssrc).array()
-        return encryptPacket(header, payload)
+
+        // Discord's negotiated one-byte extensions: playout delay, camera/screen content type,
+        // and the RID associated with the negotiated simulcast stream.
+        val extensions = ByteArrayOutputStream(16)
+        fun extension(id: Int, value: ByteArray) {
+            require(id in 1..14 && value.isNotEmpty() && value.size <= 16)
+            extensions.write((id shl 4) or (value.size - 1))
+            extensions.write(value)
+        }
+        extension(6, byteArrayOf(0, 0, 0))
+        extension(7, byteArrayOf(if (screenContent) 1 else 0))
+        extension(11, rid.toByteArray(Charsets.US_ASCII))
+        while (extensions.size() % 4 != 0) extensions.write(0)
+
+        // RTP-size AEAD authenticates the fixed RTP header and extension preamble in clear.
+        // Extension element values are encrypted together with the media payload.
+        val extensionBytes = extensions.toByteArray()
+        val preamble = ByteBuffer.allocate(4)
+            .putShort(0xBEDE.toShort())
+            .putShort((extensionBytes.size / 4).toShort())
+            .array()
+        val header = ByteBuffer.allocate(16)
+            .put(0x90.toByte()).put(second.toByte())
+            .putShort(sequence.toShort()).putInt(timestamp).putInt(ssrc)
+            .put(preamble).array()
+        return encryptPacket(header, extensionBytes + payload)
     }
 
     private fun encryptPacket(header: ByteArray, payload: ByteArray): ByteArray {

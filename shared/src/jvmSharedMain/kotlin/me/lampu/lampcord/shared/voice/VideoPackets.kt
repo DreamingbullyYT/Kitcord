@@ -3,9 +3,14 @@ package me.lampu.lampcord.shared.voice
 import androidx.compose.ui.graphics.ImageBitmap
 import java.io.ByteArrayOutputStream
 
-internal enum class VideoCodec(val payloadType: Int, val rtxPayloadType: Int, val priority: Int) {
-    H264(101, 102, 1000),
-    VP8(105, 106, 2000);
+internal enum class VideoCodec(
+    val payloadType: Int,
+    val rtxPayloadType: Int,
+    val priority: Int,
+    val daveCodec: Int
+) {
+    H264(103, 104, 2000, 4),
+    VP8(105, 106, 3000, 1);
 
     companion object {
         fun forPayload(type: Int) = entries.firstOrNull { it.payloadType == type }
