@@ -39,6 +39,7 @@ internal class VoicePackets(
     private var packetCount = 0L
     private var octetCount = 0L
     private val replay = mutableMapOf<Int, ReplayWindow>()
+    private val videoSequences = mutableMapOf<Int, Int>()
     private var received = 0L
     private var invalidRtp = 0L
     private var nonAudio = 0L
@@ -132,6 +133,19 @@ internal class VoicePackets(
             .putInt((sources.size shl 24) or (exponent shl 18) or mantissa.toInt())
         sources.forEach { body.putInt(it) }
         return encryptPacket(header, body.array())
+    }
+
+    /** Encrypts one already-packetized video RTP payload using the negotiated transport AEAD. */
+    fun encryptVideoPacket(ssrc: Int, payloadType: Int, timestamp: Int, marker: Boolean, payload: ByteArray): ByteArray {
+        require(VideoCodec.forPayload(payloadType) != null) { "Unsupported video RTP payload type" }
+        require(payload.isNotEmpty()) { "Empty video RTP payload" }
+        val sequence = videoSequences.getOrPut(ssrc) { SecureRandom().nextInt(65536) }
+        videoSequences[ssrc] = (sequence + 1) and 0xffff
+        val second = payloadType or if (marker) 0x80 else 0
+        val header = ByteBuffer.allocate(12)
+            .put(0x80.toByte()).put(second.toByte())
+            .putShort(sequence.toShort()).putInt(timestamp).putInt(ssrc).array()
+        return encryptPacket(header, payload)
     }
 
     private fun encryptPacket(header: ByteArray, payload: ByteArray): ByteArray {
