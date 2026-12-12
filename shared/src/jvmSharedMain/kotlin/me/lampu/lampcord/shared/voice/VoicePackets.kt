@@ -1,5 +1,6 @@
-import java.io.ByteArrayOutputStream
 package me.lampu.lampcord.shared.voice
+
+import java.io.ByteArrayOutputStream
 
 import java.nio.ByteBuffer
 import java.security.SecureRandom
