@@ -10,7 +10,7 @@ internal enum class VideoCodec(
     val daveCodec: Int
 ) {
     H264(103, 104, 2000, 4),
-    VP8(105, 106, 3000, 1);
+    VP8(105, 106, 3000, 2);
 
     companion object {
         fun forPayload(type: Int) = entries.firstOrNull { it.payloadType == type }

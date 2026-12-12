@@ -43,6 +43,8 @@ class VoiceStore(
         private set
     var speakerEnabled by mutableStateOf(false)
         private set
+    var cameraEnabled by mutableStateOf(false)
+        private set
     var isVoiceChatTextVisible by mutableStateOf(false)
     val voiceStates = mutableStateMapOf<String, SnapshotStateMap<String, VoiceState>>()
     val calls = mutableStateMapOf<String, List<String>>()
@@ -193,6 +195,8 @@ class VoiceStore(
     }
 
     private fun stopLocal() {
+        cameraEnabled = false
+        voiceGatewayManager.setCameraEnabled(false)
         stopStreamLocal()
         activeChannel?.let { channel -> userStore.currentUser.value?.id?.let { voiceStates[channel.guild_id ?: "@me"]?.remove(it) } }
         activeChannel = null
@@ -222,11 +226,27 @@ class VoiceStore(
         updateMute()
     }
 
+    fun setCameraEnabled(enabled: Boolean) {
+        if (enabled && !isVoiceConnected) {
+            error = "Join a voice call before enabling your camera."
+            return
+        }
+        cameraEnabled = enabled
+        voiceGatewayManager.setCameraEnabled(enabled)
+        currentVoiceState = currentVoiceState?.copy(self_video = enabled)
+        activeChannel?.let {
+            gatewayManager.sendVoiceStateUpdate(it.guild_id, it.id, selfMuted, selfDeafened, enabled)
+        }
+    }
+
+    fun sendCameraFrame(frame: ByteArray, timestamp90k: Int): Boolean =
+        voiceGatewayManager.sendCameraFrame(frame, timestamp90k)
+
     private fun updateMute() {
         voiceGatewayManager.setMuted(selfMuted || currentVoiceState?.mute == true || currentVoiceState?.suppress == true,
             selfDeafened || currentVoiceState?.deaf == true)
-        currentVoiceState = currentVoiceState?.copy(self_mute = selfMuted, self_deaf = selfDeafened)
-        activeChannel?.let { gatewayManager.sendVoiceStateUpdate(it.guild_id, it.id, selfMuted, selfDeafened) }
+        currentVoiceState = currentVoiceState?.copy(self_mute = selfMuted, self_deaf = selfDeafened, self_video = cameraEnabled)
+        activeChannel?.let { gatewayManager.sendVoiceStateUpdate(it.guild_id, it.id, selfMuted, selfDeafened, cameraEnabled) }
     }
 
     fun toggleSpeaker() {

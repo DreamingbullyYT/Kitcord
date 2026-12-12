@@ -26,6 +26,8 @@ expect class VoiceGatewayManager(client: HttpClient, json: Json) {
     fun watchStream(endpoint: String, rtcServerId: String, rtcChannelId: String, streamKey: String, userId: String, sessionId: String, token: String)
     fun stopStream()
     fun setMuted(muted: Boolean, deafened: Boolean)
+    fun setCameraEnabled(enabled: Boolean)
+    fun sendCameraFrame(frame: ByteArray, timestamp90k: Int): Boolean
     fun setSpeaker(enabled: Boolean)
     fun disconnect()
     fun close()

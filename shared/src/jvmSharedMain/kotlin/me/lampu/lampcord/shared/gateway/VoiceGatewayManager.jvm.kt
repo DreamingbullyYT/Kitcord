@@ -26,6 +26,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
+private const val MAX_ENCODED_VIDEO_FRAME_BYTES = 4 * 1024 * 1024
+
 private data class OutboundVideoStream(
     val ssrc: Int,
     val rtxSsrc: Int,
@@ -54,7 +56,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
     actual fun connect(endpoint: String, serverId: String, channelId: String, userId: String, sessionId: String, token: String) {
         val previousJob = job
         disconnect()
-        val connection = Connection(endpoint, serverId, channelId, channelId, userId, sessionId, token, isStream = false)
+        val connection = Connection(endpoint, serverId, channelId, channelId, userId, sessionId, token, isStream = false, canSendVideo = true)
         connection.muted = muted
         connection.deafened = deafened
         active = connection
@@ -68,7 +70,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         stopStream()
         // Go Live connections run their own MLS group, keyed one below the RTC server ID.
         val group = rtcServerId.toULongOrNull()?.takeIf { it > 0u }?.minus(1u)?.toString() ?: return
-        val connection = Connection(endpoint, rtcServerId, streamKey, group, userId, sessionId, token, isStream = true, rtcChannelId = rtcChannelId)
+        val connection = Connection(endpoint, rtcServerId, streamKey, group, userId, sessionId, token, isStream = true, rtcChannelId = rtcChannelId, canSendVideo = false)
         connection.muted = true
         connection.deafened = deafened
         stream = connection
@@ -103,6 +105,13 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
             connection.close()
         }
     }
+
+    actual fun setCameraEnabled(enabled: Boolean) {
+        active?.setVideoEnabled(enabled)
+    }
+
+    actual fun sendCameraFrame(frame: ByteArray, timestamp90k: Int): Boolean =
+        active?.sendVideoFrame(frame, timestamp90k, screenContent = false) ?: false
 
     actual fun setMuted(muted: Boolean, deafened: Boolean) {
         this.muted = muted
@@ -210,7 +219,8 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
     private inner class Connection(
         val endpoint: String, val serverId: String, val channelId: String, val daveGroup: String,
         val userId: String, val sessionId: String, val token: String, val isStream: Boolean,
-        val rtcChannelId: String = channelId
+        val rtcChannelId: String = channelId,
+        val canSendVideo: Boolean = !isStream
     ) {
         val isCurrent get() = (if (isStream) stream else active) === this
         val statusFlow get() = if (isStream) mutableStreamStatus else mutableStatus
@@ -224,6 +234,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         @Volatile private var ws: DefaultClientWebSocketSession? = null
         private var ssrc = 0
         private var outboundVideoStreams = emptyList<OutboundVideoStream>()
+        @Volatile private var videoEnabled = false
         private var mode = ""
         private var sequence = -1L
         @Volatile private var acknowledged = true
@@ -314,10 +325,10 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                                                     send(0, buildJsonObject {
                                                         put("server_id", serverId); put("channel_id", rtcChannelId)
                                                         put("user_id", userId); put("session_id", sessionId)
-                                                        put("token", token); put("video", true)
+                                                        put("token", token); put("video", canSendVideo)
                                                         put("max_dave_protocol_version", 1)
                                                         putJsonArray("streams") {
-                                                            add(buildJsonObject {
+                                                            if (canSendVideo) add(buildJsonObject {
                                                                 put("type", if (isStream) "screen" else "video")
                                                                 put("rid", "100"); put("quality", 100)
                                                             })
@@ -359,28 +370,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                                                     Logging.i("Voice", "DAVE disabled for this call; media stays transport-encrypted")
                                                 }
                                                 sendSpeaking(0)
-                                                val primaryVideo = outboundVideoStreams.firstOrNull()
-                                                send(12, buildJsonObject {
-                                                    put("audio_ssrc", ssrc.toLong() and 0xffffffffL)
-                                                    put("video_ssrc", primaryVideo?.ssrc?.toLong()?.and(0xffffffffL) ?: 0L)
-                                                    put("rtx_ssrc", primaryVideo?.rtxSsrc?.toLong()?.and(0xffffffffL) ?: 0L)
-                                                    putJsonArray("streams") {
-                                                        outboundVideoStreams.forEach { stream ->
-                                                            add(buildJsonObject {
-                                                                put("type", "video")
-                                                                put("rid", stream.rid)
-                                                                put("ssrc", stream.ssrc.toLong() and 0xffffffffL)
-                                                                put("rtx_ssrc", stream.rtxSsrc.toLong() and 0xffffffffL)
-                                                                put("quality", stream.quality)
-                                                                put("active", false)
-                                                                put("max_framerate", 30)
-                                                                putJsonObject("max_resolution") {
-                                                                    put("type", "source"); put("width", 0); put("height", 0)
-                                                                }
-                                                            })
-                                                        }
-                                                    }
-                                                })
+                                                sendVideoState()
                                                 send(15, buildJsonObject { put("any", 100) })
                                                 // A stream viewer only plays the stream's audio, mixed into the call output.
                                                 if (!isStream) audio = createVoiceAudio().also { it.setSpeaker(speaker) }
@@ -520,7 +510,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                 if (stream["type"]?.jsonPrimitive?.contentOrNull != "video") return@mapNotNull null
                 val source = stream["ssrc"]?.jsonPrimitive?.contentOrNull?.toUIntOrNull()?.toInt() ?: return@mapNotNull null
                 val rid = stream["rid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val repair = stream["rtx_ssrc"]?.jsonPrimitive?.contentOrNull?.toUIntOrNull()?.toInt() ?: (source + 1)
+                val repair = stream["rtx_ssrc"]?.jsonPrimitive?.contentOrNull?.toUIntOrNull()?.toInt() ?: 0
                 val quality = stream["quality"]?.jsonPrimitive?.intOrNull ?: rid.toIntOrNull() ?: 100
                 OutboundVideoStream(source, repair, rid, quality)
             }.sortedByDescending { it.quality }
@@ -570,6 +560,82 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                 put("rtc_connection_id", rtcConnectionId)
                 putJsonArray("experiments") { }
             })
+        }
+
+        private suspend fun sendVideoState() {
+            if (!canSendVideo) return
+            val primary = outboundVideoStreams.firstOrNull()
+            send(12, buildJsonObject {
+                put("audio_ssrc", ssrc.toLong() and 0xffffffffL)
+                put("video_ssrc", primary?.ssrc?.toLong()?.and(0xffffffffL) ?: 0L)
+                put("rtx_ssrc", primary?.rtxSsrc?.toLong()?.and(0xffffffffL) ?: 0L)
+                putJsonArray("streams") {
+                    outboundVideoStreams.forEach { stream ->
+                        add(buildJsonObject {
+                            put("type", if (isStream) "screen" else "video")
+                            put("rid", stream.rid)
+                            put("ssrc", stream.ssrc.toLong() and 0xffffffffL)
+                            put("rtx_ssrc", stream.rtxSsrc.toLong() and 0xffffffffL)
+                            put("quality", stream.quality)
+                            put("active", videoEnabled && secure)
+                            put("max_framerate", 30)
+                            putJsonObject("max_resolution") {
+                                put("type", "source"); put("width", 0); put("height", 0)
+                            }
+                        })
+                    }
+                }
+            })
+        }
+
+        fun setVideoEnabled(enabled: Boolean) {
+            videoEnabled = enabled && canSendVideo
+            mediaScope?.launch {
+                if (gatewayReady && mediaStarted) {
+                    runCatching { sendVideoState() }.onFailure {
+                        Logging.w("Voice", "Could not update video state: ${it.message}")
+                    }
+                }
+            }
+        }
+
+        fun sendVideoFrame(frame: ByteArray, timestamp90k: Int, screenContent: Boolean): Boolean {
+            if (!canSendVideo || !videoEnabled || !secure || !gatewayReady || !isCurrent) return false
+            if (frame.isEmpty() || frame.size > MAX_ENCODED_VIDEO_FRAME_BYTES) return false
+            val outgoing = try {
+                synchronized(lock) {
+                    if (handle == 0L || !secure || daveProtocolVersion == 0 || !videoEnabled || !gatewayReady) return false
+                    val source = outboundVideoStreams.firstOrNull() ?: return false
+                    val encrypted = NativeVoice.encryptVideo(handle, source.ssrc, VideoCodec.H264.daveCodec, frame) ?: return false
+                    val payloads = packetizeH264(encrypted) ?: return false
+                    val transport = packets ?: return false
+                    payloads.mapIndexed { index, payload ->
+                        transport.encryptVideoPacket(
+                            ssrc = source.ssrc,
+                            payloadType = VideoCodec.H264.payloadType,
+                            timestamp = timestamp90k,
+                            marker = index == payloads.lastIndex,
+                            payload = payload,
+                            rid = source.rid,
+                            screenContent = screenContent
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Logging.w("Voice", "Video frame encryption/packetization failed: ${e.message}")
+                return false
+            }
+            return try {
+                val udp = socket ?: return false
+                outgoing.forEach { packet ->
+                    udp.send(DatagramPacket(packet, packet.size))
+                    lastRtpAt = System.nanoTime()
+                }
+                true
+            } catch (e: Exception) {
+                Logging.w("Voice", "Video RTP send failed: ${e.message}")
+                false
+            }
         }
 
         private suspend fun initializeDave() {
@@ -636,6 +702,9 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
             secure = true
             verificationCode = synchronized(lock) { NativeVoice.authenticator(handle) }.joinToString("") { "%02x".format(it.toInt() and 255) }.chunked(8).joinToString(" ")
             update()
+            if (videoEnabled && canSendVideo) {
+                mediaScope?.launch { runCatching { sendVideoState() } }
+            }
         }
 
         private suspend fun send(op: Int, data: JsonObject) {
