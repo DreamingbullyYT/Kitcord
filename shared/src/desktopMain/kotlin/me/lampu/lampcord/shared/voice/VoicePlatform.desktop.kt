@@ -20,9 +20,9 @@ actual fun rememberVoiceJoin(voiceStore: VoiceStore): (Channel, Boolean) -> Unit
 @Composable
 actual fun rememberVoiceCaptureActions(voiceStore: VoiceStore): VoiceCaptureActions {
     val scope = rememberCoroutineScope()
-    val engine = remember(voiceStore) { DesktopVideoCaptureEngine(voiceStore) }
+    val engine = remember(voiceStore) { DesktopVideoCaptureEngines.acquire(voiceStore) }
     DisposableEffect(engine) {
-        onDispose { engine.close() }
+        onDispose { DesktopVideoCaptureEngines.release(voiceStore, engine) }
     }
 
     val toggleCamera: () -> Unit = {
@@ -54,9 +54,9 @@ actual fun rememberVoiceCaptureActions(voiceStore: VoiceStore): VoiceCaptureActi
             voiceStore.startScreenShare()
             scope.launch {
                 val phase = withTimeoutOrNull(45_000) {
-                    snapshotFlow { voiceStore.screenShareConnection.phase }.first {
-                        it == VoicePhase.SECURE || it == VoicePhase.FAILED
-                    }
+                    voiceStore.publisherStatus.first {
+                        it.phase == VoicePhase.SECURE || it.phase == VoicePhase.FAILED
+                    }?.phase
                 }
                 if (phase == VoicePhase.SECURE) {
                     runCatching { engine.startScreen() }.onFailure { error ->

@@ -54,6 +54,8 @@ class VoiceStore(
     val videoFrames get() = voiceGatewayManager.videoFrames
     /** Platform encoders listen for PLI requests from the active camera or Go Live RTC session. */
     val videoKeyframeRequests get() = voiceGatewayManager.videoKeyframeRequests
+    /** Current publisher RTC status; separate from the parent voice connection. */
+    val publisherStatus get() = voiceGatewayManager.publisherStatus
     val streamFrame get() = voiceGatewayManager.streamFrame
     /** Key of the Go Live stream being watched, see [streamKey]. */
     var watchedStream by mutableStateOf<String?>(null)

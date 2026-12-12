@@ -639,12 +639,12 @@ private:
     void closePipeWire() {
         if (pwThreadLoop_) {
             if (stream_) {
-                pw_thread_loop_lock(pwThreadLoop_);
+                if (loopStarted_) pw_thread_loop_lock(pwThreadLoop_);
                 pw_stream_disconnect(stream_);
                 spa_hook_remove(&streamListener_);
                 pw_stream_destroy(stream_);
                 stream_ = nullptr;
-                pw_thread_loop_unlock(pwThreadLoop_);
+                if (loopStarted_) pw_thread_loop_unlock(pwThreadLoop_);
             }
             if (loopStarted_) {
                 pw_thread_loop_stop(pwThreadLoop_);

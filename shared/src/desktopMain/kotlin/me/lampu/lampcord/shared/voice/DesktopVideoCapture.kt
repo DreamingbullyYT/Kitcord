@@ -14,6 +14,7 @@ import me.lampu.lampcord.shared.state.VoiceStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import java.util.IdentityHashMap
 
 /** Loads the optional Linux capture JNI library from the packaged desktop resources. */
 internal object NativeDesktopCapture {
@@ -95,6 +96,12 @@ internal class DesktopVideoCaptureEngine(private val store: VoiceStore) : AutoCl
         if (cameraHandle != 0L) return@withContext
         val handle = NativeDesktopCapture.startCamera("")
         check(handle != 0L) { "The Linux camera capture backend could not start." }
+        // The user may have stopped the camera or left the call while the native device
+        // was opening. Never attach a late handle to a stopped session.
+        if (!store.cameraEnabled || !store.isVoiceConnected) {
+            NativeDesktopCapture.stop(handle)
+            return@withContext
+        }
         cameraHandle = handle
         cameraJob?.cancel()
         cameraJob = scope.launch { pumpFrames(handle, screen = false) }
@@ -106,6 +113,12 @@ internal class DesktopVideoCaptureEngine(private val store: VoiceStore) : AutoCl
         // The native portal flow presents the compositor's monitor/window selection dialog.
         val handle = NativeDesktopCapture.startScreen()
         check(handle != 0L) { "The Linux screen-capture backend could not start." }
+        // The portal can take several seconds (or be cancelled). A late approval must not
+        // resurrect sharing after the user has stopped it or left the call.
+        if (!store.screenShareEnabled || !store.isVoiceConnected) {
+            NativeDesktopCapture.stop(handle)
+            return@withContext
+        }
         screenHandle = handle
         screenJob?.cancel()
         screenJob = scope.launch { pumpFrames(handle, screen = true) }
@@ -162,6 +175,8 @@ internal class DesktopVideoCaptureEngine(private val store: VoiceStore) : AutoCl
     }
 
     override fun close() {
+        if (store.cameraEnabled) store.setCameraTransmissionEnabled(false)
+        if (store.screenShareEnabled) store.stopScreenShare()
         stopCameraNative()
         stopScreenNative()
         keyframeJob?.cancel()
@@ -171,3 +186,40 @@ internal class DesktopVideoCaptureEngine(private val store: VoiceStore) : AutoCl
     }
 }
 
+
+/**
+ * VoiceArea and VoiceConnectionPanel may be visible simultaneously. They must share one capture
+ * engine for a VoiceStore; otherwise disposing either composable could stop the other's capture.
+ */
+internal object DesktopVideoCaptureEngines {
+    private data class Entry(val engine: DesktopVideoCaptureEngine, var references: Int)
+    private val lock = Any()
+    private val entries = IdentityHashMap<VoiceStore, Entry>()
+
+    fun acquire(store: VoiceStore): DesktopVideoCaptureEngine = synchronized(lock) {
+        val existing = entries[store]
+        if (existing != null) {
+            existing.references++
+            existing.engine
+        } else {
+            val engine = DesktopVideoCaptureEngine(store)
+            entries[store] = Entry(engine, 1)
+            engine
+        }
+    }
+
+    fun release(store: VoiceStore, engine: DesktopVideoCaptureEngine) {
+        val dispose = synchronized(lock) {
+            val entry = entries[store]
+            if (entry == null || entry.engine !== engine) {
+                false
+            } else if (--entry.references <= 0) {
+                entries.remove(store)
+                true
+            } else {
+                false
+            }
+        }
+        if (dispose) engine.close()
+    }
+}
