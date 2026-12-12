@@ -1,5 +1,7 @@
 import dev.nucleusframework.desktop.application.dsl.CompressionLevel
 import dev.nucleusframework.desktop.application.dsl.TargetFormat
+import java.nio.file.Files
+import java.nio.file.Paths
 import java.util.Properties
 import javax.imageio.ImageIO
 import org.gradle.jvm.toolchain.JavaLanguageVersion
@@ -32,8 +34,9 @@ kotlin {
        getByName("jvmMain") {
            dependencies {
                 implementation(project(":shared"))
-                implementation(compose.desktop.currentOs)
-                implementation(compose.material3)
+                implementation(libs.compose.ui)
+                implementation(libs.compose.foundation)
+                implementation(libs.compose.material3)
                 implementation(libs.ktor.client.cio)
                 implementation(libs.ktor.client.okhttp)
                 implementation(libs.kotlinx.coroutines.swing)
@@ -131,7 +134,7 @@ nucleus.application {
 
 val runtimeImageDir = layout.buildDirectory.dir("runtime-image")
 
-val createLinuxRuntimeImage by tasks.registering(Exec::class) {
+val createLinuxRuntimeImage = tasks.register<Exec>("createLinuxRuntimeImage") {
     group = "distribution"
     description = "Links the trimmed JRE the Linux packages bundle next to the jar."
 
