@@ -506,7 +506,6 @@ private fun CallControls(
     onCollapse: (() -> Unit)?
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        val narrow = maxWidth < 480.dp
         if (onCollapse != null) {
             IconButton(onClick = onCollapse, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
                 Icon(Icons.Filled.ExpandMore(), "Collapse call", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -535,11 +534,20 @@ private fun CallControls(
                     active = voiceStore.selfDeafened,
                     onClick = voiceStore::toggleVoiceDeaf
                 )
-                if (!narrow) {
-                    // Sending camera and screen video is not implemented yet; only receiving is.
-                    ControlButton({ Icons.Filled.Videocam() }, "Turn on camera", enabled = false) {}
-                    ControlButton({ Icons.Filled.ScreenShare() }, "Share your screen", enabled = false) {}
-                }
+                ControlButton(
+                    { Icons.Filled.Videocam() },
+                    if (captureActions.cameraEnabled) "Turn off camera" else "Turn on camera",
+                    active = captureActions.cameraEnabled,
+                    enabled = captureActions.supported && voiceStore.isVoiceConnected,
+                    onClick = captureActions.onToggleCamera
+                )
+                ControlButton(
+                    { Icons.Filled.ScreenShare() },
+                    if (captureActions.screenShareEnabled) "Stop sharing" else "Share your screen",
+                    active = captureActions.screenShareEnabled,
+                    enabled = captureActions.supported && voiceStore.isVoiceConnected,
+                    onClick = captureActions.onToggleScreenShare
+                )
             }
             FloatingToolbarDefaults.StandardFloatingActionButton(
                 onClick = { voiceStore.disconnectFromVoice() },

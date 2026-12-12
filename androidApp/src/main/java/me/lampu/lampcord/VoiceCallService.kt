@@ -12,6 +12,7 @@ import kotlinx.coroutines.*
 import me.lampu.lampcord.shared.gateway.VoicePhase
 import me.lampu.lampcord.shared.notifications.NotificationIds
 import me.lampu.lampcord.shared.state.VoiceStore
+import me.lampu.lampcord.shared.voice.VideoCaptureActions
 import org.koin.android.ext.android.getKoin
 
 class VoiceCallService : Service() {
