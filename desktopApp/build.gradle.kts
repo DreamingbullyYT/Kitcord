@@ -1,12 +1,5 @@
 import dev.nucleusframework.desktop.application.dsl.CompressionLevel
 import dev.nucleusframework.desktop.application.dsl.TargetFormat
-import java.awt.RenderingHints
-import java.awt.image.BufferedImage
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.file.Files
-import java.nio.file.Paths
 import java.util.Properties
 import javax.imageio.ImageIO
 import org.gradle.jvm.toolchain.JavaLanguageVersion
@@ -20,15 +13,7 @@ plugins {
 
 val appVersion = providers.gradleProperty("appVersion").get()
 
-val platform =
-    org.gradle.internal.os.OperatingSystem.current().let { os ->
-        when {
-            os.isWindows -> "win"
-            os.isMacOsX -> "mac"
-            os.isLinux -> "linux"
-            else -> "unknown"
-        }
-    }
+val platform = "linux"
 
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
@@ -60,8 +45,6 @@ kotlin {
                 implementation("dev.nucleusframework:nucleus.decorated-window-tao:${libs.versions.nucleus.get()}")
                 implementation("dev.nucleusframework:nucleus.notification-common:${libs.versions.nucleus.get()}")
                 implementation("dev.nucleusframework:nucleus.notification-linux:${libs.versions.nucleus.get()}")
-                implementation("dev.nucleusframework:nucleus.notification-macos:${libs.versions.nucleus.get()}")
-                implementation("dev.nucleusframework:nucleus.notification-windows:${libs.versions.nucleus.get()}")
                 implementation("dev.nucleusframework:composenativetray:2.1.7")
                 implementation("dev.nucleusframework:nucleus.system-color:${libs.versions.nucleus.get()}")
                 implementation("dev.nucleusframework:nucleus.native-http-ktor:${libs.versions.nucleus.get()}")
@@ -76,83 +59,6 @@ tasks.withType<org.gradle.api.tasks.JavaExec>().configureEach {
     workingDir = rootProject.projectDir
 }
 
-val windowsIconFile = layout.buildDirectory.file("generated/icons/logo.ico")
-
-val generateWindowsIcon by tasks.registering {
-    group = "distribution"
-    description = "Builds a multi-size logo.ico from logo.png for the Windows launcher and installer."
-    val source = file("src/jvmMain/resources/logo.png")
-
-    val target = windowsIconFile.get().asFile
-    inputs.file(source)
-    outputs.file(target)
-    doLast {
-        fun resize(image: BufferedImage, size: Int): BufferedImage {
-            val scaled = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
-            val g = scaled.createGraphics()
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-            g.drawImage(image, 0, 0, size, size, null)
-            g.dispose()
-            return scaled
-        }
-
-        fun pngBytes(image: BufferedImage): ByteArray =
-            ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
-
-        fun dibBytes(image: BufferedImage): ByteArray {
-            val size = image.width
-            val maskStride = ((size + 31) / 32) * 4
-            val buffer = ByteBuffer.allocate(40 + size * size * 4 + maskStride * size).order(ByteOrder.LITTLE_ENDIAN)
-
-            buffer.putInt(40).putInt(size).putInt(size * 2).putShort(1).putShort(32)
-                .putInt(0).putInt(size * size * 4 + maskStride * size).putInt(0).putInt(0).putInt(0).putInt(0)
-            for (y in size - 1 downTo 0) {
-                for (x in 0 until size) {
-                    val argb = image.getRGB(x, y)
-                    buffer.put((argb and 0xFF).toByte())
-                    buffer.put(((argb shr 8) and 0xFF).toByte())
-                    buffer.put(((argb shr 16) and 0xFF).toByte())
-                    buffer.put(((argb ushr 24) and 0xFF).toByte())
-                }
-            }
-
-            return buffer.array()
-        }
-
-        val original = ImageIO.read(source)
-        val entries = listOf(16, 20, 24, 32, 40, 48, 64, 96, 128, 256).map { size ->
-
-            var image = original
-            while (image.width / 2 >= size) image = resize(image, image.width / 2)
-            image = resize(image, size)
-
-            size to if (size == 256) pngBytes(image) else dibBytes(image)
-        }
-        val out = ByteArrayOutputStream()
-        fun le16(v: Int) { out.write(v and 0xFF); out.write((v shr 8) and 0xFF) }
-        fun le32(v: Int) { le16(v and 0xFFFF); le16((v ushr 16) and 0xFFFF) }
-        le16(0); le16(1); le16(entries.size)
-        var offset = 6 + 16 * entries.size
-        for ((size, bytes) in entries) {
-            out.write(if (size >= 256) 0 else size)
-            out.write(if (size >= 256) 0 else size)
-            out.write(0); out.write(0)
-            le16(1); le16(32)
-            le32(bytes.size); le32(offset)
-            offset += bytes.size
-        }
-        entries.forEach { out.write(it.second) }
-        target.parentFile.mkdirs()
-        target.writeBytes(out.toByteArray())
-    }
-}
-
-tasks.configureEach {
-    if (name.startsWith("package") || name.startsWith("createDistributable") || name.startsWith("createReleaseDistributable")) {
-        dependsOn(generateWindowsIcon)
-    }
-}
 
 nucleus.application {
     mainClass = "me.lampu.lampcord.MainKt"
@@ -182,24 +88,13 @@ nucleus.application {
         "-Dorg.bytedeco.javacpp.maxPhysicalBytes=0",
         "-Dorg.bytedeco.javacpp.maxBytes=0"
     )
-    if (System.getProperty("os.name").contains("Mac")) {
-        jvmArgs += listOf(
-            "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED",
-            "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED"
-        )
-    }
     providers.gradleProperty("lampcord.nmt").orNull?.let {
         if (it == "true") {
             jvmArgs += "-XX:NativeMemoryTracking=summary"
         }
     }
     nativeDistributions {
-        targetFormats(
-
-            TargetFormat.Dmg,
-            TargetFormat.Nsis,
-            TargetFormat.AppImage,
-        )
+        targetFormats(TargetFormat.AppImage)
         packageName = "Lampcord"
         packageVersion = appVersion.substringBefore('-')
         description = "Lampcord Discord Client"
@@ -208,41 +103,9 @@ nucleus.application {
         homepage = "https://cord.lamp.delivery"
         compressionLevel = CompressionLevel.Maximum
 
-        windows {
-            iconFile.set(windowsIconFile)
-            nsis {
-                oneClick = false
-                perMachine = false
-                allowElevation = true
-                allowToChangeInstallationDirectory = true
-                createDesktopShortcut = true
-                createStartMenuShortcut = true
-                runAfterFinish = true
-            }
-        }
-
         linux {
             jvmArgs += listOf("-Djava.locale.providers=COMPAT,SPI", "-Dwebkit.disable.dmabuf.renderer=1")
             debMaintainer = "Lampu <lampu@cord.lamp.delivery>"
-        }
-        macOS {
-            bundleID = "me.lampcord.desktop"
-            dockName = "Lampcord"
-            dmgPackageVersion = packageVersion
-            val icns = project.file("src/jvmMain/resources/logo.icns")
-            if (icns.exists()) iconFile.set(icns)
-            infoPlist {
-                extraKeysRawXml = """
-                    <key>NSMicrophoneUsageDescription</key>
-                    <string>Lampcord uses your microphone for voice calls you join.</string>
-                    <key>NSLocalNetworkUsageDescription</key>
-                    <string>Lampcord uses the local network to establish voice calls.</string>
-                    <key>NSCameraUsageDescription</key>
-                    <string>Lampcord uses your camera for video calls you join.</string>
-                    <key>NSHighResolutionCapable</key>
-                    <true/>
-                """.trimIndent()
-            }
         }
     }
 
