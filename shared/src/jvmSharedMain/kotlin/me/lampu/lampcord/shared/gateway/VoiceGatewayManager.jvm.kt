@@ -45,10 +45,14 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
     actual val streamStatus: StateFlow<VoiceConnectionStatus> = mutableStreamStatus.asStateFlow()
     private val mutableStreamFrame = MutableStateFlow<ImageBitmap?>(null)
     actual val streamFrame: StateFlow<ImageBitmap?> = mutableStreamFrame.asStateFlow()
+    private val mutablePublisherStatus = MutableStateFlow(VoiceConnectionStatus())
+    actual val publisherStatus: StateFlow<VoiceConnectionStatus> = mutablePublisherStatus.asStateFlow()
     @Volatile private var active: Connection? = null
     @Volatile private var stream: Connection? = null
+    @Volatile private var publisher: Connection? = null
     private var job: Job? = null
     private var streamJob: Job? = null
+    private var publisherJob: Job? = null
     private var muted = false
     private var deafened = false
     private var speaker = false
@@ -89,6 +93,43 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         mutableStreamFrame.value = null
     }
 
+    actual fun startScreenShare(
+        endpoint: String,
+        rtcServerId: String,
+        rtcChannelId: String,
+        streamKey: String,
+        userId: String,
+        sessionId: String,
+        token: String
+    ) {
+        val previousJob = publisherJob
+        stopScreenShare()
+        val group = rtcServerId.toULongOrNull()?.takeIf { it > 0u }?.minus(1u)?.toString() ?: return
+        val connection = Connection(
+            endpoint, rtcServerId, streamKey, group, userId, sessionId, token,
+            isStream = true, rtcChannelId = rtcChannelId, canSendVideo = true, isPublisher = true
+        )
+        connection.muted = true
+        connection.deafened = deafened
+        publisher = connection
+        connection.setVideoEnabled(true)
+        mutablePublisherStatus.value = VoiceConnectionStatus(streamKey, VoicePhase.CONNECTING)
+        Logging.i("Voice", "Publishing screen stream=$streamKey endpoint=$endpoint")
+        publisherJob = launchConnection(connection, previousJob, "Could not start screen sharing. Retry.")
+    }
+
+    actual fun stopScreenShare() {
+        val old = publisher
+        publisher = null
+        old?.stopIO()
+        publisherJob?.cancel()
+        publisherJob = null
+        mutablePublisherStatus.value = VoiceConnectionStatus()
+    }
+
+    actual fun sendScreenFrame(frame: ByteArray, timestamp90k: Int): Boolean =
+        publisher?.sendVideoFrame(frame, timestamp90k, screenContent = true) ?: false
+
     private fun launchConnection(connection: Connection, previousJob: Job?, fallback: String) = scope.launch {
         try {
             previousJob?.join()
@@ -126,6 +167,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
     }
 
     actual fun disconnect() {
+        stopScreenShare()
         val old = active
         active = null
         old?.stopIO()
@@ -137,6 +179,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
 
     actual fun close() {
         stopStream()
+        stopScreenShare()
         disconnect()
         scope.cancel()
     }
@@ -220,10 +263,18 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         val endpoint: String, val serverId: String, val channelId: String, val daveGroup: String,
         val userId: String, val sessionId: String, val token: String, val isStream: Boolean,
         val rtcChannelId: String = channelId,
-        val canSendVideo: Boolean = !isStream
+        val canSendVideo: Boolean = !isStream,
+        val isPublisher: Boolean = false
     ) {
-        val isCurrent get() = (if (isStream) stream else active) === this
-        val statusFlow get() = if (isStream) mutableStreamStatus else mutableStatus
+        val isCurrent get() = when {
+            isPublisher -> publisher === this
+            isStream -> stream === this
+            else -> active === this
+        }
+        val statusFlow get() = when {
+            isPublisher -> mutablePublisherStatus
+            isStream -> mutableStreamStatus
+            else -> mutableStatus
         @Volatile var muted = false
         @Volatile var deafened = false
         @Volatile var audio: VoiceAudio? = null
@@ -505,9 +556,10 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         private suspend fun ready(data: JsonObject) {
             if (socket != null) throw VoiceFailure("Unexpected voice ready message")
             ssrc = data.getValue("ssrc").jsonPrimitive.content.toUInt().toInt()
-            outboundVideoStreams = if (isStream) emptyList() else data["streams"]?.jsonArray.orEmpty().mapNotNull { raw ->
+            outboundVideoStreams = if (!canSendVideo) emptyList() else data["streams"]?.jsonArray.orEmpty().mapNotNull { raw ->
                 val stream = raw as? JsonObject ?: return@mapNotNull null
-                if (stream["type"]?.jsonPrimitive?.contentOrNull != "video") return@mapNotNull null
+                val expectedType = if (isStream) "screen" else "video"
+                if (stream["type"]?.jsonPrimitive?.contentOrNull != expectedType) return@mapNotNull null
                 val source = stream["ssrc"]?.jsonPrimitive?.contentOrNull?.toUIntOrNull()?.toInt() ?: return@mapNotNull null
                 val rid = stream["rid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val repair = stream["rtx_ssrc"]?.jsonPrimitive?.contentOrNull?.toUIntOrNull()?.toInt() ?: 0

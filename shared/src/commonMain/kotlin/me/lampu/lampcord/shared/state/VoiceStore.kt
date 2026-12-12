@@ -64,6 +64,15 @@ class VoiceStore(
     private var streamRtcChannelId: String? = null
     private var streamServer: Pair<String, String>? = null
     private var connectedStream: Pair<String, String>? = null
+    var screenShareEnabled by mutableStateOf(false)
+        private set
+    var screenShareConnection by mutableStateOf(VoiceConnectionStatus())
+        private set
+    private var publishingStreamKey: String? = null
+    private var publishingServerId: String? = null
+    private var publishingRtcChannelId: String? = null
+    private var publishingServer: Pair<String, String>? = null
+    private var connectedPublisher: Pair<String, String>? = null
     private var server: VoiceServerUpdate? = null
     private var connectedServer: VoiceServerUpdate? = null
     private var joinTimeout: Job? = null
@@ -100,6 +109,16 @@ class VoiceStore(
                 if (status.phase == VoicePhase.FAILED) {
                     stopWatchingStream()
                     error = status.error ?: "Could not watch the stream."
+                }
+            }
+        }
+        scope.launch {
+            voiceGatewayManager.publisherStatus.collect { status ->
+                if (status.channelId != publishingStreamKey) return@collect
+                screenShareConnection = status
+                if (status.phase == VoicePhase.FAILED) {
+                    stopScreenShareLocal()
+                    error = status.error ?: "Could not start screen sharing."
                 }
             }
         }
@@ -145,6 +164,65 @@ class VoiceStore(
         if (state.session_id.isEmpty() || connectedStream == streamServer) return
         connectedStream = streamServer
         voiceGatewayManager.watchStream(endpoint, rtcServerId, rtcChannelId, key, state.user_id, state.session_id, token)
+    }
+
+    /** Requests the separate Go Live RTC/DAVE session for our own screen. */
+    fun startScreenShare() {
+        val channel = activeChannel ?: return
+        if (!isVoiceConnected) {
+            error = "Join a voice call before sharing your screen."
+            return
+        }
+        val userId = userStore.currentUser.value?.id ?: return
+        val key = streamKey(channel, userId)
+        if (screenShareEnabled && publishingStreamKey == key) return
+        stopScreenShare()
+        publishingStreamKey = key
+        screenShareEnabled = true
+        screenShareConnection = VoiceConnectionStatus(key, VoicePhase.CONNECTING)
+        scope.launch {
+            gatewayManager.sendPayload(GatewayPayload(op = 18, d = buildJsonObject {
+                put("type", if (channel.guild_id == null) "call" else "guild")
+                put("guild_id", channel.guild_id)
+                put("channel_id", channel.id)
+            }))
+        }
+    }
+
+    fun stopScreenShare() {
+        val key = publishingStreamKey ?: return
+        stopScreenShareLocal()
+        scope.launch {
+            gatewayManager.sendPayload(GatewayPayload(op = 19, d = buildJsonObject { put("stream_key", key) }))
+        }
+    }
+
+    private fun stopScreenShareLocal() {
+        publishingStreamKey = null
+        publishingServerId = null
+        publishingRtcChannelId = null
+        publishingServer = null
+        connectedPublisher = null
+        screenShareEnabled = false
+        screenShareConnection = VoiceConnectionStatus()
+        voiceGatewayManager.stopScreenShare()
+        currentVoiceState = currentVoiceState?.copy(self_stream = false)
+    }
+
+    fun sendScreenFrame(frame: ByteArray, timestamp90k: Int): Boolean =
+        voiceGatewayManager.sendScreenFrame(frame, timestamp90k)
+
+    private fun connectPublisher() {
+        val key = publishingStreamKey ?: return
+        val rtcServerId = publishingServerId ?: return
+        val rtcChannelId = publishingRtcChannelId ?: return
+        val (endpoint, token) = publishingServer ?: return
+        val state = currentVoiceState ?: return
+        if (state.session_id.isEmpty() || connectedPublisher == publishingServer) return
+        connectedPublisher = publishingServer
+        voiceGatewayManager.startScreenShare(
+            endpoint, rtcServerId, rtcChannelId, key, state.user_id, state.session_id, token
+        )
     }
 
     fun connectToVoice(channel: Channel, ring: Boolean = false) {

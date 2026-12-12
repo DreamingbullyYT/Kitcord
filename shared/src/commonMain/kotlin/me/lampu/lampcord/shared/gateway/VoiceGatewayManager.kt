@@ -22,9 +22,13 @@ expect class VoiceGatewayManager(client: HttpClient, json: Json) {
     /** Connection to the Go Live stream being watched; status uses the stream key. */
     val streamStatus: StateFlow<VoiceConnectionStatus>
     val streamFrame: StateFlow<ImageBitmap?>
+    val publisherStatus: StateFlow<VoiceConnectionStatus>
     fun connect(endpoint: String, serverId: String, channelId: String, userId: String, sessionId: String, token: String)
     fun watchStream(endpoint: String, rtcServerId: String, rtcChannelId: String, streamKey: String, userId: String, sessionId: String, token: String)
     fun stopStream()
+    fun startScreenShare(endpoint: String, rtcServerId: String, rtcChannelId: String, streamKey: String, userId: String, sessionId: String, token: String)
+    fun stopScreenShare()
+    fun sendScreenFrame(frame: ByteArray, timestamp90k: Int): Boolean
     fun setMuted(muted: Boolean, deafened: Boolean)
     fun setCameraEnabled(enabled: Boolean)
     fun sendCameraFrame(frame: ByteArray, timestamp90k: Int): Boolean
