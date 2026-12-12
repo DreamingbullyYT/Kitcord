@@ -143,6 +143,7 @@ jobs:
           exit 1
 
       - name: Build APK
+        timeout-minutes: 40
         shell: bash
         env:
           BUILD_VARIANT: ${{ inputs.variant }}
