@@ -59,6 +59,7 @@ class VoiceStore(
     var streamPaused by mutableStateOf(false)
         private set
     private var streamServerId: String? = null
+    private var streamRtcChannelId: String? = null
     private var streamServer: Pair<String, String>? = null
     private var connectedStream: Pair<String, String>? = null
     private var server: VoiceServerUpdate? = null
@@ -125,6 +126,7 @@ class VoiceStore(
     private fun stopStreamLocal() {
         watchedStream = null
         streamServerId = null
+        streamRtcChannelId = null
         streamServer = null
         connectedStream = null
         streamPaused = false
@@ -135,11 +137,12 @@ class VoiceStore(
     private fun connectStream() {
         val key = watchedStream ?: return
         val rtcServerId = streamServerId ?: return
+        val rtcChannelId = streamRtcChannelId ?: return
         val (endpoint, token) = streamServer ?: return
         val state = currentVoiceState ?: return
         if (state.session_id.isEmpty() || connectedStream == streamServer) return
         connectedStream = streamServer
-        voiceGatewayManager.watchStream(endpoint, rtcServerId, key, state.user_id, state.session_id, token)
+        voiceGatewayManager.watchStream(endpoint, rtcServerId, rtcChannelId, key, state.user_id, state.session_id, token)
     }
 
     fun connectToVoice(channel: Channel, ring: Boolean = false) {
@@ -277,11 +280,18 @@ class VoiceStore(
                 if (value["stream_key"]?.jsonPrimitive?.content != watchedStream) return
                 streamPaused = value["paused"]?.jsonPrimitive?.booleanOrNull == true
                 value["rtc_server_id"]?.jsonPrimitive?.contentOrNull?.let { streamServerId = it }
+                value["rtc_channel_id"]?.jsonPrimitive?.contentOrNull?.let { streamRtcChannelId = it }
                 connectStream()
             }
             "STREAM_SERVER_UPDATE" -> {
                 if (value["stream_key"]?.jsonPrimitive?.content != watchedStream) return
-                val endpoint = value["endpoint"]?.jsonPrimitive?.contentOrNull ?: return
+                val endpoint = value["endpoint"]?.jsonPrimitive?.contentOrNull
+                if (endpoint == null) {
+                    streamServer = null
+                    connectedStream = null
+                    voiceGatewayManager.stopStream()
+                    return
+                }
                 streamServer = endpoint to (value["token"]?.jsonPrimitive?.contentOrNull ?: return)
                 connectStream()
             }
