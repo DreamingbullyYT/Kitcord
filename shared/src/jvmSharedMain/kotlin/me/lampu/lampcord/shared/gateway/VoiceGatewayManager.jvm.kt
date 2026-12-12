@@ -56,12 +56,12 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         job = launchConnection(connection, previousJob, "Voice connection failed. Check your audio devices and network, then retry.")
     }
 
-    actual fun watchStream(endpoint: String, rtcServerId: String, streamKey: String, userId: String, sessionId: String, token: String) {
+    actual fun watchStream(endpoint: String, rtcServerId: String, rtcChannelId: String, streamKey: String, userId: String, sessionId: String, token: String) {
         val previousJob = streamJob
         stopStream()
         // Go Live connections run their own MLS group, keyed one below the RTC server ID.
         val group = rtcServerId.toULongOrNull()?.takeIf { it > 0u }?.minus(1u)?.toString() ?: return
-        val connection = Connection(endpoint, rtcServerId, streamKey, group, userId, sessionId, token, isStream = true)
+        val connection = Connection(endpoint, rtcServerId, streamKey, group, userId, sessionId, token, isStream = true, rtcChannelId = rtcChannelId)
         connection.muted = true
         connection.deafened = deafened
         stream = connection
@@ -202,7 +202,8 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
 
     private inner class Connection(
         val endpoint: String, val serverId: String, val channelId: String, val daveGroup: String,
-        val userId: String, val sessionId: String, val token: String, val isStream: Boolean
+        val userId: String, val sessionId: String, val token: String, val isStream: Boolean,
+        val rtcChannelId: String = channelId
     ) {
         val isCurrent get() = (if (isStream) stream else active) === this
         val statusFlow get() = if (isStream) mutableStreamStatus else mutableStatus
@@ -297,13 +298,13 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                                                 heartbeat?.cancel()
                                                 if (mediaStarted) {
                                                     send(7, buildJsonObject {
-                                                        put("server_id", serverId); put("channel_id", channelId)
+                                                        put("server_id", serverId); put("channel_id", rtcChannelId)
                                                         put("session_id", sessionId); put("token", token)
                                                         put("seq_ack", sequence)
                                                     })
                                                 } else {
                                                     send(0, buildJsonObject {
-                                                        put("server_id", serverId); put("channel_id", channelId)
+                                                        put("server_id", serverId); put("channel_id", rtcChannelId)
                                                         put("user_id", userId); put("session_id", sessionId)
                                                         put("token", token); put("video", true)
                                                         put("max_dave_protocol_version", 1)
