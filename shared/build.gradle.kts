@@ -26,9 +26,25 @@ val buildVoiceDesktop = tasks.register<Exec>("buildVoiceDesktop") {
     outputs.dir(voiceDesktopDir.map { it.dir("out") })
     commandLine("cmake", "--build", voiceDesktopDir.get().asFile, "--config", "Release", "--target", "lampcord_voice", "--parallel", "2")
 }
+val captureDesktopDir = rootProject.layout.buildDirectory.dir("capture-desktop")
+val configureCaptureDesktop = tasks.register<Exec>("configureCaptureDesktop") {
+    inputs.file(rootProject.file("native/capture/CMakeLists.txt"))
+    outputs.file(captureDesktopDir.map { it.file("CMakeCache.txt") })
+    environment("JAVA_HOME", System.getProperty("java.home"))
+    commandLine("cmake", "-S", rootProject.file("native/capture"), "-B", captureDesktopDir.get().asFile,
+        "-DCMAKE_BUILD_TYPE=Release")
+}
+val buildCaptureDesktop = tasks.register<Exec>("buildCaptureDesktop") {
+    dependsOn(configureCaptureDesktop)
+    inputs.dir(rootProject.file("native/capture"))
+    outputs.dir(captureDesktopDir.map { it.dir("out") })
+    commandLine("cmake", "--build", captureDesktopDir.get().asFile, "--config", "Release", "--target", "lampcord_capture", "--parallel", "2")
+}
+
 val packageVoiceDesktop = tasks.register<Sync>("packageVoiceDesktop") {
-    dependsOn(buildVoiceDesktop)
+    dependsOn(buildVoiceDesktop, buildCaptureDesktop)
     from(voiceDesktopDir.map { it.dir("out") }) { include("*.so"); into("voice") }
+    from(captureDesktopDir.map { it.dir("out") }) { include("*.so"); into("capture") }
     into(layout.buildDirectory.dir("generated/voiceResources"))
 }
 
