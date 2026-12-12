@@ -448,11 +448,15 @@ public:
         stream_ = pw_stream_new(core_, "Kitcord Screen Capture", properties);
         require(stream_ != nullptr, "Could not create the PipeWire capture stream.");
 
-        pw_stream_events events{};
-        events.version = PW_VERSION_STREAM_EVENTS;
-        events.state_changed = onStateChanged;
-        events.param_changed = onParamChanged;
-        events.process = onProcess;
+        // PipeWire stores this callback table in its listener; it must outlive start().
+        static const pw_stream_events events = [] {
+            pw_stream_events value{};
+            value.version = PW_VERSION_STREAM_EVENTS;
+            value.state_changed = onStateChanged;
+            value.param_changed = onParamChanged;
+            value.process = onProcess;
+            return value;
+        }();
         pw_stream_add_listener(stream_, &streamListener_, &events, this);
 
         require(pw_thread_loop_start(pwThreadLoop_) == 0, "Could not start the PipeWire event loop.");
