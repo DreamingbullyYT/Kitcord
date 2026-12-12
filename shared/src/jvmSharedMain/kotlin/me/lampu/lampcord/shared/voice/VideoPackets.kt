@@ -191,3 +191,68 @@ internal fun isKeyframe(codec: VideoCodec, frame: ByteArray): Boolean = when (co
         keyframe
     }
 }
+
+
+/**
+ * Packetizes one H.264 Annex-B access unit into RFC 6184 single-NAL or FU-A payloads.
+ * DAVE encryption happens before this function; the returned RTP payloads are then
+ * independently wrapped in Discord's transport AEAD.
+ */
+internal fun packetizeH264(frame: ByteArray, maxPayloadSize: Int = 1100): List<ByteArray>? {
+    if (frame.isEmpty() || maxPayloadSize < 3) return null
+
+    fun startCodeAt(index: Int): Int = when {
+        index + 3 < frame.size &&
+            frame[index] == 0.toByte() && frame[index + 1] == 0.toByte() &&
+            frame[index + 2] == 0.toByte() && frame[index + 3] == 1.toByte() -> 4
+        index + 2 < frame.size &&
+            frame[index] == 0.toByte() && frame[index + 1] == 0.toByte() &&
+            frame[index + 2] == 1.toByte() -> 3
+        else -> 0
+    }
+
+    val starts = mutableListOf<Pair<Int, Int>>()
+    var cursor = 0
+    while (cursor < frame.size) {
+        val length = startCodeAt(cursor)
+        if (length != 0) {
+            starts += cursor to length
+            cursor += length
+        } else {
+            cursor++
+        }
+    }
+    if (starts.isEmpty()) return null
+
+    val output = mutableListOf<ByteArray>()
+    for (index in starts.indices) {
+        val begin = starts[index].first + starts[index].second
+        val end = if (index + 1 < starts.size) starts[index + 1].first else frame.size
+        if (begin >= end) continue
+        val nal = frame.copyOfRange(begin, end)
+        val type = nal[0].toInt() and 0x1f
+        if (type !in 1..23) return null
+
+        if (nal.size <= maxPayloadSize) {
+            output += nal
+            continue
+        }
+
+        val indicator = (nal[0].toInt() and 0xe0) or 28
+        val chunkSize = maxPayloadSize - 2
+        var offset = 1
+        while (offset < nal.size) {
+            val count = minOf(chunkSize, nal.size - offset)
+            val first = offset == 1
+            val last = offset + count == nal.size
+            val fuHeader = type or (if (first) 0x80 else 0) or (if (last) 0x40 else 0)
+            output += ByteArray(count + 2).also {
+                it[0] = indicator.toByte()
+                it[1] = fuHeader.toByte()
+                nal.copyInto(it, 2, offset, offset + count)
+            }
+            offset += count
+        }
+    }
+    return output.takeIf { it.isNotEmpty() }
+}
