@@ -9,7 +9,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import io.ktor.websocket.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -60,6 +62,8 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
     actual val streamFrame: StateFlow<ImageBitmap?> = mutableStreamFrame.asStateFlow()
     private val mutablePublisherStatus = MutableStateFlow(VoiceConnectionStatus())
     actual val publisherStatus: StateFlow<VoiceConnectionStatus> = mutablePublisherStatus.asStateFlow()
+    private val mutableVideoKeyframeRequests = MutableSharedFlow<Boolean>(extraBufferCapacity = 8)
+    actual val videoKeyframeRequests: SharedFlow<Boolean> = mutableVideoKeyframeRequests.asSharedFlow()
     @Volatile private var active: Connection? = null
     @Volatile private var stream: Connection? = null
     @Volatile private var publisher: Connection? = null
@@ -893,10 +897,17 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
 
         /** Called under [lock]. Replays cached DAVE-encrypted payloads using fresh RTX packets. */
         private fun handleRtcpFeedback(feedback: RtcpFeedback): List<ByteArray> {
-            if (!canSendVideo || !feedback.isGenericNack) return emptyList()
+            if (!canSendVideo || !videoEnabled || !secure) return emptyList()
             val mediaSsrc = feedback.mediaSsrc ?: return emptyList()
             val source = outboundVideoStreams.firstOrNull { it.ssrc == mediaSsrc } ?: return emptyList()
-            if (source.rtxSsrc == 0 || !videoEnabled || !secure) return emptyList()
+
+            // A PLI means the receiver has lost decoder reference state. Ask the platform
+            // encoder for an immediate IDR instead of waiting for its periodic keyframe.
+            if (feedback.isPictureLoss) {
+                mutableVideoKeyframeRequests.tryEmit(isStream)
+                return emptyList()
+            }
+            if (!feedback.isGenericNack || source.rtxSsrc == 0) return emptyList()
             val transport = packets ?: return emptyList()
             val now = System.nanoTime()
             val repaired = ArrayList<ByteArray>()

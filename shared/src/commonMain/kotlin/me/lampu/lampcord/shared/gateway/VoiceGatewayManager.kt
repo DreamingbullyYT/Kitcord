@@ -2,6 +2,7 @@ package me.lampu.lampcord.shared.gateway
 
 import androidx.compose.ui.graphics.ImageBitmap
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
 
@@ -23,6 +24,8 @@ expect class VoiceGatewayManager(client: HttpClient, json: Json) {
     val streamStatus: StateFlow<VoiceConnectionStatus>
     val streamFrame: StateFlow<ImageBitmap?>
     val publisherStatus: StateFlow<VoiceConnectionStatus>
+    /** `true` requests a keyframe from the Go Live encoder; `false` requests one from the camera encoder. */
+    val videoKeyframeRequests: SharedFlow<Boolean>
     fun connect(endpoint: String, serverId: String, channelId: String, userId: String, sessionId: String, token: String)
     fun watchStream(endpoint: String, rtcServerId: String, rtcChannelId: String, streamKey: String, userId: String, sessionId: String, token: String)
     fun stopStream()

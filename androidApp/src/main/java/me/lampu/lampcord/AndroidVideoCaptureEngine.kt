@@ -27,6 +27,13 @@ import me.lampu.lampcord.shared.state.VoiceStore
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import android.os.Bundle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 /**
  * Surface-input H.264 capture used by the voice foreground service.
@@ -43,6 +50,7 @@ internal class AndroidVideoCaptureEngine(
     private val appContext = context.applicationContext
     private val thread = HandlerThread("KitcordVideoCapture").apply { start() }
     private val handler = Handler(thread.looper)
+    private val keyframeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var cameraEncoder: H264SurfaceEncoder? = null
     @Volatile private var cameraDevice: CameraDevice? = null
@@ -52,6 +60,15 @@ internal class AndroidVideoCaptureEngine(
     @Volatile private var screenProjection: MediaProjection? = null
     @Volatile private var screenDisplay: VirtualDisplay? = null
     @Volatile private var projectionCallback: MediaProjection.Callback? = null
+
+    init {
+        keyframeScope.launch {
+            store.videoKeyframeRequests.collect { screenContent ->
+                if (screenContent) screenEncoder?.requestSyncFrame()
+                else cameraEncoder?.requestSyncFrame()
+            }
+        }
+    }
 
     val cameraActive: Boolean get() = cameraEncoder != null
     val screenActive: Boolean get() = screenProjection != null
@@ -260,6 +277,7 @@ internal class AndroidVideoCaptureEngine(
     fun stopAll() {
         stopCamera()
         stopScreenShare(notify = false)
+        keyframeScope.cancel()
         thread.quitSafely()
     }
 
@@ -381,16 +399,26 @@ private class H264SurfaceEncoder(
         if (output.size() > 0) codecConfig = output.toByteArray()
     }
 
+    fun requestSyncFrame() {
+        val encoder = codec ?: return
+        runCatching {
+            encoder.setParameters(Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            })
+        }
+    }
+
     fun stop() {
         running.set(false)
-        outputThread?.let { thread ->
-            if (thread !== Thread.currentThread()) runCatching { thread.join(500) }
+        outputThread?.let { worker ->
+            // dequeueOutputBuffer uses a bounded 10 ms wait. Do not release the codec while
+            // its drain thread may still be reading an output buffer.
+            if (worker !== Thread.currentThread()) runCatching { worker.join() }
         }
         outputThread = null
 
         val encoder = codec
         codec = null
-        runCatching { encoder?.signalEndOfInputStream() }
         runCatching { encoder?.stop() }
         runCatching { encoder?.release() }
 
