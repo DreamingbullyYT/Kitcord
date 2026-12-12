@@ -1,15 +1,14 @@
 name: Import Lampcord upstream
 
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   import:
+    name: Mirror Lampcord main into Kitcord
     runs-on: ubuntu-latest
     steps:
       - name: Checkout destination
@@ -17,7 +16,7 @@ jobs:
         with:
           persist-credentials: true
 
-      - name: Fetch and import upstream history
+      - name: Import upstream branch and full history
         env:
           UPSTREAM_URL: https://github.com/l6t9/Lampcord.git
         run: |
