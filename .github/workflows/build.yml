@@ -37,22 +37,50 @@ on:
       - 'scripts/**'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: kitcord-build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  prepare-release:
+    name: Prepare temporary draft release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - name: Create draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="kitcord-build-${RUN_NUMBER}"
+          gh release create "$tag" \\
+            --draft \\
+            --prerelease \\
+            --title "Kitcord test build #${RUN_NUMBER}" \\
+            --notes "Temporary CI build from commit ${SHA:0:12}. Not a stable release." \\
+            --target "$SHA" \\
+            --repo "$GH_REPO"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   android:
     name: Android APK
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
+    needs: prepare-release
     uses: ./.github/workflows/reusable-android-build.yml
     permissions:
-      contents: read
+      contents: write
     with:
       variant: ${{ github.event_name == 'workflow_dispatch' && inputs.android-variant || 'debug' }}
-      upload-artifact: true
+      upload-artifact: false
+      staging-release-tag: ${{ needs.prepare-release.outputs.tag }}
       artifact-name: kitcord-android
       cache-read-only: false
     secrets:
@@ -61,11 +89,13 @@ jobs:
   linux:
     name: Linux AppImage
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
+    needs: prepare-release
     uses: ./.github/workflows/reusable-desktop-linux.yml
     permissions:
-      contents: read
+      contents: write
     with:
-      upload-artifact: true
+      upload-artifact: false
+      staging-release-tag: ${{ needs.prepare-release.outputs.tag }}
       artifact-prefix: kitcord-
       cache-read-only: false
     secrets:
