@@ -433,8 +433,8 @@ public:
         int remoteFd = openPortal(&nodeId, &serial);
         require(remoteFd >= 0, "The screen capture portal did not provide a PipeWire connection.");
 
+        // pw_context_connect_fd takes ownership of the socket and closes it on disconnect.
         core_ = pw_context_connect_fd(context_, remoteFd, nullptr, 0);
-        close(remoteFd);
         require(core_ != nullptr, "Could not connect to the portal PipeWire remote.");
 
         std::string target = serial ? std::to_string(serial) : std::to_string(nodeId);
