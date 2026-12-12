@@ -51,6 +51,7 @@ import me.lampu.lampcord.shared.state.UserStore
 import me.lampu.lampcord.shared.state.VoiceStore
 import me.lampu.lampcord.shared.ui.icons.Icons
 import me.lampu.lampcord.shared.voice.rememberVoiceJoin
+import me.lampu.lampcord.shared.voice.rememberVoiceCaptureActions
 import org.koin.compose.koinInject
 import kotlin.math.ceil
 
@@ -81,6 +82,7 @@ fun VoiceArea(
     val isJoined = voiceStore.activeChannel?.id == channel.id
     val watched = voiceStore.watchedStream?.takeIf { isJoined }
     val videoFrames by voiceStore.videoFrames.collectAsState()
+    val captureActions = rememberVoiceCaptureActions(voiceStore)
 
     Column(
         modifier = modifier
@@ -96,7 +98,7 @@ fun VoiceArea(
             }
         }
         if (isJoined) {
-            CallControls(voiceStore, expanded, onToggleExpand, onCollapse)
+            CallControls(voiceStore, captureActions, expanded, onToggleExpand, onCollapse)
         } else {
             VoiceJoinBar(channel, voiceStore, onCollapse)
         }
@@ -501,6 +503,7 @@ private fun participantName(userStore: UserStore, guildId: String?, userId: Stri
 @Composable
 private fun CallControls(
     voiceStore: VoiceStore,
+    captureActions: me.lampu.lampcord.shared.voice.VoiceCaptureActions,
     expanded: Boolean,
     onToggleExpand: (() -> Unit)?,
     onCollapse: (() -> Unit)?

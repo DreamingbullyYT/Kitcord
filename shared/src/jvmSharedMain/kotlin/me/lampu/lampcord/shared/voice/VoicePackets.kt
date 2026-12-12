@@ -1,3 +1,4 @@
+import java.io.ByteArrayOutputStream
 package me.lampu.lampcord.shared.voice
 
 import java.nio.ByteBuffer
