@@ -8,6 +8,7 @@ import io.ktor.client.plugins.websocket.webSocket
 import androidx.compose.ui.graphics.ImageBitmap
 import io.ktor.websocket.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,6 +148,9 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
     actual fun sendScreenFrame(frame: ByteArray, timestamp90k: Int): Boolean =
         publisher?.sendVideoFrame(frame, timestamp90k, screenContent = true) ?: false
 
+    actual fun sendScreenAudio(pcm: ShortArray): Boolean =
+        publisher?.queueScreenAudio(pcm) ?: false
+
     private fun launchConnection(connection: Connection, previousJob: Job?, fallback: String) = scope.launch {
         try {
             previousJob?.join()
@@ -204,6 +208,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
     private class VoiceFailure(message: String) : Exception(message)
 
     private companion object {
+        const val SPEAKING_SOUNDSHARE = 1 shl 1
         /** Bandwidth announced to the SFU so it neither throttles what it forwards nor asks senders to scale down. */
         const val RECEIVE_BITRATE = 20_000_000L
     }
@@ -324,6 +329,8 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         private val videoFeeds = HashMap<Int, VideoFeed>()
         private var mediaScope: CoroutineScope? = null
         private val videoFrames = AtomicLong()
+        private val screenAudioFrames = Channel<ShortArray>(4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        @Volatile private var screenAudioSpeaking = false
         val stats = VideoStats()
         private var lastEstimate = 0L
         private val playout = mutableMapOf<String, VoicePlayout>()
@@ -457,6 +464,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
                                                     mediaScope.launch { captureAudio() }
                                                     mediaScope.launch { playAudio() }
                                                 }
+                                                if (isPublisher) mediaScope.launch { sendScreenAudioLoop() }
                                                 mediaScope.launch { keepAlive() }
                                             }
                                             5 -> {
@@ -788,6 +796,7 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         private fun markSecure() {
             Logging.i("Voice", "DAVE ready")
             secure = true
+            if (isPublisher) screenAudioSpeaking = false
             verificationCode = synchronized(lock) { NativeVoice.authenticator(handle) }.joinToString("") { "%02x".format(it.toInt() and 255) }.chunked(8).joinToString(" ")
             update()
             if (videoEnabled && canSendVideo) {
@@ -806,6 +815,38 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             false
+        }
+
+        /** Queues PCM for the separate stream RTC/DAVE group, never for the parent microphone. */
+        fun queueScreenAudio(pcm: ShortArray): Boolean {
+            if (!isPublisher || !isCurrent || pcm.size != 1920 || !gatewayReady) return false
+            return screenAudioFrames.trySend(pcm.copyOf()).isSuccess
+        }
+
+        private suspend fun sendScreenAudioLoop() {
+            for (pcm in screenAudioFrames) {
+                try {
+                    if (!isCurrent || !gatewayReady || !secure || daveProtocolVersion == 0) continue
+                    if (!screenAudioSpeaking) {
+                        if (!sendSpeaking(SPEAKING_SOUNDSHARE)) continue
+                        screenAudioSpeaking = true
+                        synchronized(lock) { packets?.startsTalkspurt() }
+                    }
+                    val packet = synchronized(lock) {
+                        if (handle == 0L || !secure || daveProtocolVersion == 0) return@synchronized null
+                        val opus = NativeVoice.encode(handle, pcm, false)
+                        NativeVoice.encrypt(handle, ssrc, opus)?.let { packets?.encrypt(it) }
+                    } ?: continue
+                    socket?.send(DatagramPacket(packet, packet.size))
+                    lastRtpAt = System.nanoTime()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Logging.w("Voice", "Go Live audio send failed: " + error.message)
+                } finally {
+                    pcm.fill(0)
+                }
+            }
         }
 
         private suspend fun captureAudio() {
@@ -1145,6 +1186,8 @@ actual class VoiceGatewayManager actual constructor(private val client: HttpClie
 
         fun stopIO() {
             secure = false
+            screenAudioSpeaking = false
+            screenAudioFrames.close()
             daveProtocolVersion = 0
             socket?.close()
             socket = null

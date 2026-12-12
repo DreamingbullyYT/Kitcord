@@ -32,6 +32,8 @@ expect class VoiceGatewayManager(client: HttpClient, json: Json) {
     fun startScreenShare(endpoint: String, rtcServerId: String, rtcChannelId: String, streamKey: String, userId: String, sessionId: String, token: String)
     fun stopScreenShare()
     fun sendScreenFrame(frame: ByteArray, timestamp90k: Int): Boolean
+    /** PCM audio captured from an application being shared on Go Live. */
+    fun sendScreenAudio(pcm: ShortArray): Boolean
     fun setMuted(muted: Boolean, deafened: Boolean)
     fun setCameraEnabled(enabled: Boolean)
     fun sendCameraFrame(frame: ByteArray, timestamp90k: Int): Boolean

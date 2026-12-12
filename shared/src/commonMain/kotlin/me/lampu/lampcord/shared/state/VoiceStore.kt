@@ -217,6 +217,9 @@ class VoiceStore(
     fun sendScreenFrame(frame: ByteArray, timestamp90k: Int): Boolean =
         voiceGatewayManager.sendScreenFrame(frame, timestamp90k)
 
+    fun sendScreenAudio(pcm: ShortArray): Boolean =
+        voiceGatewayManager.sendScreenAudio(pcm)
+
     private fun connectPublisher() {
         val key = publishingStreamKey ?: return
         val rtcServerId = publishingServerId ?: return
