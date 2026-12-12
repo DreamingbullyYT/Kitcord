@@ -1,0 +1,356 @@
+name: Desktop Linux
+
+on:
+  workflow_call:
+    inputs:
+      upload-artifact:
+        description: Upload packaged output as workflow artifacts
+        required: false
+        default: false
+        type: boolean
+      artifact-prefix:
+        description: Prefix for workflow artifact names
+        required: false
+        default: ''
+        type: string
+      staging-release-tag:
+        description: Draft release tag used for cross-job package handoff
+        required: false
+        default: ''
+        type: string
+      cache-read-only:
+        description: Keep the Gradle cache read-only
+        required: false
+        default: false
+        type: boolean
+      package-native:
+        description: >-
+          Also build deb, rpm and pacman packages for distribution channels.
+        required: false
+        default: false
+        type: boolean
+      package-aur:
+        description: >-
+          Build an AUR source tarball from packaging/aur with pkgver and the source
+          checksums rewritten for this build.
+        required: false
+        default: false
+        type: boolean
+      version:
+        description: >-
+          Version to name the package after. Defaults to appVersion, which is the tester
+          build identity. The release workflow passes its own release version so package
+          names match the release tag.
+        required: false
+        default: ''
+        type: string
+      nightly-commit:
+        description: Short commit hash embedded in APP_VERSION for nightly builds
+        required: false
+        default: ''
+        type: string
+    secrets:
+      GRADLE_ENCRYPTION_KEY:
+        required: false
+      AUR_SSH_PRIVATE_KEY:
+        required: false
+
+jobs:
+  package:
+    name: AppImage
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Prepare CI Gradle
+        uses: ./.github/actions/prepare-ci-gradle
+        with:
+          cache-scope: desktop-linux
+          cache-read-only: ${{ inputs.cache-read-only }}
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Prepare external libraries
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2 jq libarchive-tools ${{ inputs.package-native && 'rpm' || '' }}
+
+          mkdir -p tools
+          curl --fail --location --silent --show-error \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
+            --output tools/appimagetool.AppImage
+          chmod +x tools/appimagetool.AppImage
+
+      - name: Build Linux AppImage
+        shell: bash
+        env:
+          NIGHTLY_COMMIT: ${{ inputs.nightly-commit }}
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [[ "$NIGHTLY_COMMIT" =~ ^[0-9A-Fa-f]+$ ]]; then
+            extra_args+=(-PnightlyCommit="$NIGHTLY_COMMIT")
+          fi
+          ./gradlew :desktopApp:createAppImageLocal --no-daemon --no-build-cache --no-configuration-cache --configure-on-demand ${extra_args[@]+"${extra_args[@]}"}
+
+      - name: Collect Linux AppImage
+        id: package
+        shell: bash
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version=""
+          while IFS='=' read -r key value; do
+            if [[ "$key" == "appVersion" ]]; then version="$value"; break; fi
+          done < gradle.properties
+          [[ -n "$VERSION_OVERRIDE" ]] && version="$VERSION_OVERRIDE"
+          source="dist/Kitcord.AppImage"
+          test -f "$source" || { echo "Linux AppImage was not produced" >&2; exit 1; }
+          output="dist/kitcord-desktop-linux-x64-${version}.AppImage"
+          mv "$source" "$output"
+          echo "path=$output" >> "$GITHUB_OUTPUT"
+
+      - name: Build native Linux packages
+        if: inputs.package-native
+        shell: bash
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version }}
+          NIGHTLY_COMMIT: ${{ inputs.nightly-commit }}
+        run: |
+          set -euo pipefail
+          version=""
+          while IFS='=' read -r key value; do
+            if [[ "$key" == "appVersion" ]]; then version="$value"; break; fi
+          done < gradle.properties
+          [[ -n "$VERSION_OVERRIDE" ]] && version="$VERSION_OVERRIDE"
+          extra_args=()
+          if [[ "$NIGHTLY_COMMIT" =~ ^[0-9A-Fa-f]+$ ]]; then
+            extra_args+=(-PnightlyCommit="$NIGHTLY_COMMIT")
+          fi
+
+          ./gradlew :desktopApp:packageUberJarForCurrentOS :desktopApp:createLinuxRuntimeImage \
+            --no-daemon --no-build-cache --no-configuration-cache --configure-on-demand ${extra_args[@]+"${extra_args[@]}"}
+
+          jar=$(find desktopApp/build/compose/jars -maxdepth 1 -name '*.jar' -type f | head -n 1)
+          [[ -n "$jar" ]] || { echo "No uber jar was produced" >&2; exit 1; }
+
+          runtime="$(pwd)/desktopApp/build/runtime-image"
+          [[ -x "$runtime/bin/java" ]] || { echo "No runtime image was produced" >&2; exit 1; }
+
+          mkdir -p dist/native
+          ./scripts/package_linux.sh --version "$version" --jar "$jar" --runtime "$runtime" --out dist/native
+
+          cp "$jar" "dist/native/kitcord-desktop-linux-x64-${version}.jar"
+          ls -1 dist/native
+
+      - name: Build AUR source tarball
+        if: inputs.package-aur
+        shell: bash
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version }}
+          STAGING_RELEASE_TAG: ${{ inputs.staging-release-tag }}
+        run: |
+          set -euo pipefail
+          version=""
+          while IFS='=' read -r key value; do
+            if [[ "$key" == "appVersion" ]]; then version="$value"; break; fi
+          done < gradle.properties
+          [[ -n "$VERSION_OVERRIDE" ]] && version="$VERSION_OVERRIDE"
+
+          jar="dist/native/kitcord-desktop-linux-x64-${version}.jar"
+          if [[ ! -f "$jar" ]]; then
+            jar=$(find desktopApp/build/compose/jars -maxdepth 1 -name '*.jar' -type f | head -n 1)
+          fi
+          test -f "$jar" || { echo "No uber jar was produced" >&2; exit 1; }
+
+          if [[ ! -x desktopApp/build/runtime-image/bin/java ]]; then
+            ./gradlew :desktopApp:createLinuxRuntimeImage \
+              --no-daemon --no-build-cache --no-configuration-cache --configure-on-demand
+          fi
+          test -x desktopApp/build/runtime-image/bin/java || {
+            echo "No runtime image was produced" >&2
+            exit 1
+          }
+
+          staging="$(mktemp -d)"
+          mkdir -p "$staging/kitcord"
+          cp "$jar" "$staging/kitcord/kitcord.jar"
+          cp -a desktopApp/build/runtime-image "$staging/kitcord/runtime"
+          cp packaging/aur/kitcord-launcher packaging/aur/kitcord.desktop \
+            packaging/aur/kitcord.png packaging/aur/kitcord.svg "$staging/kitcord/"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -cf "$staging/kitcord-desktop-linux-x64-${version}.tar" -C "$staging" kitcord
+          gzip -n -9 "$staging/kitcord-desktop-linux-x64-${version}.tar"
+          tarball="$staging/kitcord-desktop-linux-x64-${version}.tar.gz"
+
+          workdir="$staging/kitcord-bin"
+          mkdir -p "$workdir"
+          cp packaging/aur/PKGBUILD "$workdir/"
+
+          release_version="$version"
+          release_version="${release_version%%+*}"
+          if [[ "$release_version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-a[0-9]+$ ]]; then
+            release_version="${BASH_REMATCH[1]}"
+          fi
+
+          asset_tag="v${version}"
+          if [[ -z "$VERSION_OVERRIDE" ]]; then
+            asset_tag="${STAGING_RELEASE_TAG:-nightly}"
+          fi
+          sed -i "s|releases/download/v\${pkgver}|releases/download/${asset_tag}|" "$workdir/PKGBUILD"
+
+          tarball_sha="$(sha256sum "$tarball" | cut -d' ' -f1)"
+
+          python3 - \
+            "$workdir/PKGBUILD" "$release_version" "$tarball_sha" <<'PY'
+          import re
+          import sys
+
+          path, pkgver, tarball_sha = sys.argv[1:4]
+          with open(path, encoding="utf-8") as handle:
+              text = handle.read()
+
+          text = re.sub(r"^pkgver=.*$", f"pkgver={pkgver}", text, count=1, flags=re.M)
+          text = re.sub(
+              r"^sha256sums=\(.*?\)$",
+              f"sha256sums=('{tarball_sha}')",
+              text,
+              count=1,
+              flags=re.M | re.S,
+          )
+          with open(path, "w", encoding="utf-8") as handle:
+              handle.write(text)
+          PY
+
+          if grep -q 'REPLACED_BY_CI' "$workdir/PKGBUILD"; then
+            echo "PKGBUILD still contains placeholder checksums" >&2
+            exit 1
+          fi
+          grep -q "'${tarball_sha}'" "$workdir/PKGBUILD" || {
+            echo "PKGBUILD tarball checksum rewrite failed" >&2
+            exit 1
+          }
+
+          # Update .SRCINFO to match the rewritten PKGBUILD.
+          python3 - "$workdir/PKGBUILD" "$workdir/.SRCINFO" <<'PY'
+          import pathlib, re, sys
+          pkgbuild, srcinfo = map(pathlib.Path, sys.argv[1:3])
+          text = pkgbuild.read_text(encoding='utf-8')
+          def val(key, default=''):
+              m = re.search(rf"^{re.escape(key)}=(.*)$", text, re.M)
+              if not m: return default
+              v = m.group(1).strip()
+              if v.startswith(("'", '"')) and v.endswith(("'", '"')): v = v[1:-1]
+              return v
+          def arr(key):
+              m = re.search(rf"^{re.escape(key)}=\((.*?)\)$", text, re.M | re.S)
+              if not m: return []
+              return re.findall(r"'([^']*)'|\"([^\"]*)\"|([^\s()]+)", m.group(1))
+          def flat(key):
+              out=[]
+              for a,b,c in arr(key):
+                  out.append(a or b or c)
+              return out
+          lines = [
+              f"pkgbase = {val('pkgname')}",
+              f"\tpkgdesc = {val('pkgdesc')}",
+              f"\tpkgver = {val('pkgver')}",
+              f"\tpkgrel = {val('pkgrel')}",
+              f"\turl = {val('url')}",
+          ]
+          for a in flat('arch'): lines.append(f"\tarch = {a}")
+          lines.append(f"\tlicense = {val('license')}")
+          for d in flat('depends'): lines.append(f"\tdepends = {d}")
+          for d in flat('optdepends'): lines.append(f"\toptdepends = {d}")
+          for p in flat('provides'): lines.append(f"\tprovides = {p}")
+          for c in flat('conflicts'): lines.append(f"\tconflicts = {c}")
+          for o in flat('options'): lines.append(f"\toptions = {o}")
+          for s in flat('source'): lines.append(f"\tsource = {s}")
+          for s in flat('sha256sums'): lines.append(f"\tsha256sums = {s}")
+          lines += ["", f"pkgname = {val('pkgname')}", ""]
+          srcinfo.write_text("\n".join(lines), encoding='utf-8')
+          PY
+
+          mkdir -p dist/aur
+          tar -czf "dist/aur/kitcord-bin-${version}-aur.tar.gz" -C "$staging" "kitcord-bin"
+          tar -tzf "dist/aur/kitcord-bin-${version}-aur.tar.gz" > /dev/null
+          cp "$tarball" "dist/aur/"
+          cp "$workdir/PKGBUILD" "$workdir/.SRCINFO" dist/aur/
+          ls -1 dist/aur
+
+      - name: Upload native Linux assets
+        if: inputs.package-native && inputs.staging-release-tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RELEASE_TAG: ${{ inputs.staging-release-tag }}
+        run: gh release upload "$STAGING_RELEASE_TAG" dist/native/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Upload AUR source asset
+        if: inputs.package-aur && inputs.staging-release-tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RELEASE_TAG: ${{ inputs.staging-release-tag }}
+        run: gh release upload "$STAGING_RELEASE_TAG" dist/aur/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Publish AUR package
+        if: inputs.package-aur && env.AUR_SSH_PRIVATE_KEY != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -f dist/aur/PKGBUILD || { echo "dist/aur/PKGBUILD missing" >&2; exit 1; }
+          test -f dist/aur/.SRCINFO || { echo "dist/aur/.SRCINFO missing" >&2; exit 1; }
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone ssh://aur@aur.archlinux.org/kitcord-bin.git /tmp/aur-kitcord-bin
+
+          cp dist/aur/PKGBUILD dist/aur/.SRCINFO /tmp/aur-kitcord-bin/
+          cd /tmp/aur-kitcord-bin
+
+          git config user.name "kitcord-bot"
+          git config user.email "kitcord-bot@users.noreply.github.com"
+
+          if git diff --quiet -- PKGBUILD .SRCINFO; then
+            echo "AUR package unchanged; skipping push."
+            exit 0
+          fi
+
+          pkgver="$(awk -F' = ' '/^[[:space:]]*pkgver = /{print $2; exit}' .SRCINFO)"
+          git add PKGBUILD .SRCINFO
+          git commit -m "Update kitcord-bin to ${pkgver}"
+          git push origin master
+
+      - name: Upload Linux artifact
+        if: inputs.upload-artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-prefix }}desktop-linux
+          path: ${{ steps.package.outputs.path }}
+          if-no-files-found: error
+          retention-days: 4
+
+      - name: Upload Linux staging asset
+        if: inputs.staging-release-tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RELEASE_TAG: ${{ inputs.staging-release-tag }}
+          PACKAGE_PATH: ${{ steps.package.outputs.path }}
+        run: gh release upload "$STAGING_RELEASE_TAG" "$PACKAGE_PATH" --clobber --repo "$GITHUB_REPOSITORY"
