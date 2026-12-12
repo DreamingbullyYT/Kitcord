@@ -42,6 +42,7 @@ struct Voice {
     std::map<std::string, Peer> peers;
     std::set<std::string> roster;
     std::map<int, Transition> transitions;
+    std::map<uint32_t, dave::Codec> videoCodecs;
     int lastExecuted = -1;
     DenoiseState* rnnoise = nullptr;
     bool ready = false;
@@ -69,7 +70,7 @@ struct Voice {
     Bytes initialize(int version) {
         ready = false;
         lastExecuted = -1;
-        transitions.clear(); roster.clear(); peers.clear();
+        transitions.clear(); roster.clear(); peers.clear(); videoCodecs.clear();
         encryptor->SetKeyRatchet(nullptr);
         if (version != 1 || version > daveMaxSupportedProtocolVersion()) throw std::runtime_error("Unsupported DAVE version");
         session->Init(static_cast<uint16_t>(version), channel, user, signingKey);
@@ -325,7 +326,12 @@ extern "C" JNIEXPORT jbyteArray JNICALL JNI(encryptVideo)(JNIEnv* env, jobject, 
         auto in = fromJavaBytes(env, frame);
         if (in.empty()) throw std::runtime_error("Empty video frame");
         auto selected = static_cast<dave::Codec>(codec);
-        v.encryptor->AssignSsrcToCodec(static_cast<uint32_t>(ssrc), selected);
+        auto source = static_cast<uint32_t>(ssrc);
+        auto assigned = v.videoCodecs.find(source);
+        if (assigned == v.videoCodecs.end() || assigned->second != selected) {
+            v.encryptor->AssignSsrcToCodec(source, selected);
+            v.videoCodecs[source] = selected;
+        }
         Bytes out(v.encryptor->GetMaxCiphertextByteSize(dave::Video, in.size()));
         size_t length = 0;
         auto result = v.encryptor->Encrypt(dave::Video, static_cast<uint32_t>(ssrc),
