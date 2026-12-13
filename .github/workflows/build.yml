@@ -22,7 +22,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Compile Android bridge and portable core on host
-        run: cargo check -p kitcord-android-core -p client-core -p discord-api -p discord-gateway -p discord-protocol -p model
+        run: cargo check -p client-core -p discord-api -p discord-gateway -p discord-protocol -p model
 
   android-arm64:
     runs-on: ubuntu-latest
