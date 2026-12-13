@@ -34,7 +34,7 @@ mod reorder;
 pub struct RemoteFrame<'a> {
 	pub presentation: Option<crate::Presentation>,
 	pub user: u64,
-	pub picture: platform::video::Picture<&'a [u8]>,
+	pub picture: crate::video_picture::Picture<&'a [u8]>,
 }
 pub type VideoSink = Arc<dyn Fn(RemoteFrame<'_>) + Send + Sync>;
 
@@ -950,6 +950,7 @@ impl Timings {
 	}
 }
 enum Backend {
+	#[cfg(not(target_os = "android"))]
 	Hardware(platform::video::live::H264Decoder),
 	Software(openh264::decoder::Decoder),
 }
@@ -981,50 +982,57 @@ impl Backend {
 		lifetime: &Arc<AtomicBool>,
 		timings: Arc<Mutex<Timings>>,
 	) -> Option<Self> {
-		if prefer_hardware || codec != Codec::H264 {
-			let sink = sink.clone();
-			let counters = counters.clone();
-			let lifetime = lifetime.clone();
-			let deliver: platform::video::TimedLiveSink = Box::new(move |frame, tag| {
-				let Some((presentation, elapsed, rotation)) = timings
-					.lock()
+		#[cfg(not(target_os = "android"))]
+		{
+			if prefer_hardware || codec != Codec::H264 {
+				let sink = sink.clone();
+				let counters = counters.clone();
+				let lifetime = lifetime.clone();
+				let deliver: platform::video::TimedLiveSink = Box::new(move |frame, tag| {
+					let Some((presentation, elapsed, rotation)) = timings
+						.lock()
+						.ok()
+						.and_then(|mut timings| timings.take(tag))
+					else {
+						counters.stale.fetch_add(1, Ordering::Relaxed);
+						return;
+					};
+					record_decode_time(&counters, elapsed);
+					if lifetime.load(Ordering::Acquire)
+						&& bounded(frame.width as usize, frame.height as usize).is_ok()
+					{
+						counters.sizes.record(frame.width, frame.height);
+						counters.pictures.fetch_add(1, Ordering::Relaxed);
+						sink(RemoteFrame {
+							presentation,
+							user,
+							// The sender's CVO turn is authoritative, as in libwebrtc. Live decoders
+							// report coded orientation, never a display turn, so it replaces theirs.
+							picture: platform::video::Picture { rotation, ..frame },
+						});
+					}
+				});
+				if codec != Codec::H264 {
+					#[cfg(target_os = "linux")]
+					return (if codec == Codec::Av1 {
+						platform::video::live::H264Decoder::new_av1_timed(deliver)
+					} else {
+						platform::video::live::H264Decoder::new_h265_timed(deliver)
+					})
 					.ok()
-					.and_then(|mut timings| timings.take(tag))
-				else {
-					counters.stale.fetch_add(1, Ordering::Relaxed);
-					return;
-				};
-				record_decode_time(&counters, elapsed);
-				if lifetime.load(Ordering::Acquire)
-					&& bounded(frame.width as usize, frame.height as usize).is_ok()
-				{
-					counters.sizes.record(frame.width, frame.height);
-					counters.pictures.fetch_add(1, Ordering::Relaxed);
-					sink(RemoteFrame {
-						presentation,
-						user,
-						// The sender's CVO turn is authoritative, as in libwebrtc. Live decoders
-						// report coded orientation, never a display turn, so it replaces theirs.
-						picture: platform::video::Picture { rotation, ..frame },
-					});
+					.map(Self::Hardware);
+					#[cfg(not(target_os = "linux"))]
+					return None;
 				}
-			});
-			if codec != Codec::H264 {
-				#[cfg(target_os = "linux")]
-				return (if codec == Codec::Av1 {
-					platform::video::live::H264Decoder::new_av1_timed(deliver)
-				} else {
-					platform::video::live::H264Decoder::new_h265_timed(deliver)
-				})
-				.ok()
-				.map(Self::Hardware);
-				#[cfg(not(target_os = "linux"))]
-				return None;
-			}
-			if let Ok(decoder) = platform::video::live::H264Decoder::new_timed(deliver) {
-				return Some(Self::Hardware(decoder));
+				if let Ok(decoder) = platform::video::live::H264Decoder::new_timed(deliver) {
+					return Some(Self::Hardware(decoder));
+				}
 			}
 		}
+		#[cfg(target_os = "android")]
+		if codec != Codec::H264 { return None; }
+		#[cfg(target_os = "android")]
+		let _ = prefer_hardware;
 		openh264::decoder::Decoder::new().ok().map(Self::Software)
 	}
 	/// Feed one access unit. Software pictures are returned; hardware ones were already
@@ -1035,9 +1043,10 @@ impl Backend {
 		data: &[u8],
 		scratch: &mut Vec<u8>,
 	) -> Result<Option<(u32, u32)>, DecodeError> {
+		#[cfg(not(target_os = "android"))]
 		if let Self::Hardware(decoder) = self {
 			return decoder.decode(data).map(|()| None).map_err(|error| {
-				if error == platform::video::BUSY {
+				if error == crate::video_picture::BUSY {
 					DecodeError::Busy
 				} else {
 					DecodeError::Failed
@@ -1053,6 +1062,7 @@ impl Backend {
 		tag: u64,
 	) -> Result<Option<(u32, u32)>, DecodeError> {
 		match self {
+			#[cfg(not(target_os = "android"))]
 			Self::Hardware(decoder) => {
 				decoder
 					.decode_timed(data, tag)
@@ -1079,12 +1089,12 @@ impl Backend {
 				// Shared across participants: clearing keeps the capacity when resolutions
 				// alternate, and the planes are copied as-is (I420) for GPU colour conversion.
 				scratch.clear();
-				let bytes = platform::video::Layout::I420
+				let bytes = crate::video_picture::Layout::I420
 					.len(w, h)
 					.ok_or(DecodeError::Failed)?;
 				// After `clear`, the exact reservation covers the whole picture.
 				scratch.reserve_exact(bytes);
-				platform::video::pack_plane(scratch, decoded.y(), luma_stride, width, height)
+				crate::video_picture::pack_plane(scratch, decoded.y(), luma_stride, width, height)
 					.and_then(|()| {
 						platform::video::pack_plane(
 							scratch,
@@ -1368,7 +1378,7 @@ impl Worker {
 				width,
 				height,
 				layout: platform::video::Layout::I420,
-				color: platform::video::Color::WEBRTC,
+				color: crate::video_picture::Color::WEBRTC,
 				rotation,
 				data: scratch,
 			},
@@ -1381,7 +1391,7 @@ fn bounded(width: usize, height: usize) -> Result<(u32, u32), ()> {
 		u32::try_from(width).map_err(|_| ())?,
 		u32::try_from(height).map_err(|_| ())?,
 	);
-	platform::video::check_live_dimensions(w, h).map_err(|_| ())?;
+	crate::video_picture::check_live_dimensions(w, h).map_err(|_| ())?;
 	Ok((w, h))
 }
 
