@@ -251,7 +251,7 @@ fn sequence(data: &[u8]) -> Option<bool> {
 	let height_bits = b.read(4)? as usize + 1;
 	let width = b.read(width_bits)? + 1;
 	let height = b.read(height_bits)? + 1;
-	platform::video::check_live_dimensions(width, height).ok()?;
+	crate::video_picture::check_live_dimensions(width, height).ok()?;
 	if !reduced && b.read(1)? != 0 {
 		b.skip(7)?;
 	}

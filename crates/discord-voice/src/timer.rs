@@ -1,7 +1,19 @@
 //! Media threads with a precise OS timer; see [`platform::media_timer`].
 use std::future::Future;
 
+#[cfg(not(target_os = "android"))]
 pub(crate) use platform::media_timer::Resolution;
+
+// Android's media scheduler uses native thread timing; no Windows timer adjustment is needed.
+#[cfg(target_os = "android")]
+pub(crate) struct Resolution;
+
+#[cfg(target_os = "android")]
+impl Resolution {
+	pub fn acquire() -> Self {
+		Self
+	}
+}
 
 /// Run one media loop on its own thread and single-threaded runtime, so gateway, image and
 /// UI tasks on the shared application runtime cannot delay audio ticks or paced video.

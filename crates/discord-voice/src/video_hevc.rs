@@ -50,7 +50,7 @@ fn parse(nal: &[u8]) -> Option<()> {
 	let width = bits.ue()?;
 	let height = bits.ue()?;
 	// Allow up to one 64-pixel coding-block alignment around the largest visible image.
-	let max_side = platform::video::MAX_LIVE_DIMENSION.div_ceil(64) * 64;
+	let max_side = crate::video_picture::MAX_LIVE_DIMENSION.div_ceil(64) * 64;
 	let max_pixels = u64::from(max_side) * (2160_u64.div_ceil(64) * 64);
 	if width == 0
 		|| height == 0
@@ -73,7 +73,7 @@ fn parse(nal: &[u8]) -> Option<()> {
 		visible_width = width.checked_sub(horizontal.checked_mul(unit_x)?)?;
 		visible_height = height.checked_sub(vertical.checked_mul(unit_y)?)?;
 	}
-	platform::video::check_live_dimensions(visible_width, visible_height).ok()?;
+	crate::video_picture::check_live_dimensions(visible_width, visible_height).ok()?;
 	// Only 8/10-bit 4:2:0 surfaces are supported by the live pipeline.
 	if chroma != 1 || bits.ue()? > 2 || bits.ue()? > 2 {
 		return None;

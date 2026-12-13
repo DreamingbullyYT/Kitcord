@@ -1008,7 +1008,7 @@ impl Backend {
 							user,
 							// The sender's CVO turn is authoritative, as in libwebrtc. Live decoders
 							// report coded orientation, never a display turn, so it replaces theirs.
-							picture: platform::video::Picture { rotation, ..frame },
+							picture: crate::video_picture::Picture { rotation, ..frame },
 						});
 					}
 				});
@@ -1159,6 +1159,7 @@ fn decode_loop(
 		worker.count_decoders();
 	}
 	// Hardware pictures still in flight must land before the sink goes away.
+	#[cfg(not(target_os = "android"))]
 	for participant in worker.participants.values() {
 		if let Some(Decoder {
 			backend: Backend::Hardware(decoder),
@@ -1377,7 +1378,7 @@ impl Worker {
 			picture: platform::video::Picture {
 				width,
 				height,
-				layout: platform::video::Layout::I420,
+				layout: crate::video_picture::Layout::I420,
 				color: crate::video_picture::Color::WEBRTC,
 				rotation,
 				data: scratch,
