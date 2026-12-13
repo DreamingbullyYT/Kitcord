@@ -3,13 +3,23 @@
 //! Audio is normalized to 48 kHz mono, 20 ms frames. Video is handed over as bounded raw
 //! frames; the existing voice crate remains responsible for encoding and packetization.
 
+use client_core::voice::{Secret as VoiceSecret, VoiceConnection};
+use discord_voice::{Controls, PlaybackFrame, Status, run as run_voice};
+use model::Id;
 use std::{
 	collections::HashMap,
 	sync::{
 		Arc, Mutex, OnceLock,
-		atomic::{AtomicI64, Ordering},
+		atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering},
 		mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
 	},
+	thread::{self, JoinHandle as ThreadJoinHandle},
+	time::Duration,
+};
+use tokio::{
+	runtime::{Builder, Runtime},
+	sync::watch,
+	task::JoinHandle,
 };
 
 pub const AUDIO_SAMPLES_PER_FRAME: usize = 960;
@@ -24,6 +34,20 @@ pub const STATUS_QUEUE_FULL: i32 = 1;
 pub const STATUS_INVALID_HANDLE: i32 = -1;
 pub const STATUS_INVALID_FRAME: i32 = -2;
 pub const STATUS_JNI_ERROR: i32 = -3;
+pub const STATUS_VOICE_BUSY: i32 = -4;
+pub const STATUS_INVALID_CREDENTIALS: i32 = -5;
+pub const STATUS_VOICE_NOT_STARTED: i32 = -6;
+
+pub const VOICE_STATUS_IDLE: i32 = 0;
+pub const VOICE_STATUS_CONNECTING: i32 = 1;
+pub const VOICE_STATUS_DISCOVERING: i32 = 2;
+pub const VOICE_STATUS_TRANSPORT_READY: i32 = 3;
+pub const VOICE_STATUS_SECURING: i32 = 4;
+pub const VOICE_STATUS_WAITING: i32 = 5;
+pub const VOICE_STATUS_READY: i32 = 6;
+pub const VOICE_STATUS_REMOTE_AUDIO: i32 = 7;
+pub const VOICE_STATUS_OTHER: i32 = 8;
+pub const VOICE_STATUS_FAILED: i32 = 9;
 
 pub type AudioFrame = [f32; AUDIO_SAMPLES_PER_FRAME];
 
@@ -57,6 +81,11 @@ pub struct MediaSession {
 	camera_receive: Mutex<Option<Receiver<VideoFrame>>>,
 	screen_send: SyncSender<VideoFrame>,
 	screen_receive: Mutex<Option<Receiver<VideoFrame>>>,
+	voice_task: Mutex<Option<JoinHandle<()>>>,
+	voice_bridge: Mutex<Option<ThreadJoinHandle<()>>>,
+	voice_bridge_stop: Mutex<Option<Arc<AtomicBool>>>,
+	voice_controls: Mutex<Option<watch::Sender<Controls>>>,
+	voice_status: Arc<AtomicI32>,
 }
 
 impl MediaSession {
@@ -75,7 +104,97 @@ impl MediaSession {
 			camera_receive: Mutex::new(Some(camera_receive)),
 			screen_send,
 			screen_receive: Mutex::new(Some(screen_receive)),
+			voice_task: Mutex::new(None),
+			voice_bridge: Mutex::new(None),
+			voice_bridge_stop: Mutex::new(None),
+			voice_controls: Mutex::new(None),
+			voice_status: Arc::new(AtomicI32::new(VOICE_STATUS_IDLE)),
 		}
+	}
+
+
+	/// Starts the existing voice transport with short-lived voice-server credentials.
+	pub fn start_voice(&self, credentials: VoiceConnection) -> Result<(), i32> {
+		let mut task_slot = self.voice_task.lock().unwrap_or_else(|error| error.into_inner());
+		if task_slot.as_ref().is_some_and(|task| !task.is_finished()) {
+			return Err(STATUS_VOICE_BUSY);
+		}
+		task_slot.take();
+
+		if let Some(stop) = self.voice_bridge_stop.lock().unwrap_or_else(|error| error.into_inner()).take() {
+			stop.store(true, Ordering::Release);
+		}
+		if let Some(bridge) = self.voice_bridge.lock().unwrap_or_else(|error| error.into_inner()).take() {
+			let _ = bridge.join();
+		}
+		let microphone = self.take_microphone_receiver().ok_or(STATUS_VOICE_NOT_STARTED)?;
+		let (playback_send, playback_receive) = mpsc::sync_channel::<PlaybackFrame>(AUDIO_QUEUE_FRAMES);
+		let output = self.playback_send.clone();
+		let bridge_stop = Arc::new(AtomicBool::new(false));
+		let stop_for_thread = bridge_stop.clone();
+		let bridge = thread::Builder::new()
+			.name("kitcord-android-playback-bridge".into())
+			.spawn(move || {
+				while !stop_for_thread.load(Ordering::Acquire) {
+					match playback_receive.recv_timeout(Duration::from_millis(50)) {
+						Ok(frame) => {
+							let _ = output.try_send(frame.samples);
+						}
+						Err(mpsc::RecvTimeoutError::Timeout) => {}
+						Err(mpsc::RecvTimeoutError::Disconnected) => break,
+					}
+				}
+			})
+			.map_err(|_| STATUS_JNI_ERROR)?;
+
+		let (control_send, control_receive) = watch::channel(Controls::default());
+		let status = self.voice_status.clone();
+		status.store(VOICE_STATUS_CONNECTING, Ordering::Release);
+		let emit_status = status.clone();
+		let task = voice_runtime().spawn(async move {
+			let result = run_voice(
+				credentials,
+				microphone,
+				playback_send,
+				control_receive,
+				None,
+				None,
+				None,
+				move |event| {
+					emit_status.store(voice_status_code(event), Ordering::Release);
+					Ok(())
+				},
+			)
+			.await;
+			status.store(
+				if result.is_ok() { VOICE_STATUS_IDLE } else { VOICE_STATUS_FAILED },
+				Ordering::Release,
+			);
+		});
+
+		*self.voice_controls.lock().unwrap_or_else(|error| error.into_inner()) = Some(control_send);
+		*self.voice_bridge_stop.lock().unwrap_or_else(|error| error.into_inner()) = Some(bridge_stop);
+		*self.voice_bridge.lock().unwrap_or_else(|error| error.into_inner()) = Some(bridge);
+		*task_slot = Some(task);
+		Ok(())
+	}
+
+	pub fn stop_voice(&self) {
+		if let Some(task) = self.voice_task.lock().unwrap_or_else(|error| error.into_inner()).take() {
+			task.abort();
+		}
+		self.voice_controls.lock().unwrap_or_else(|error| error.into_inner()).take();
+		if let Some(stop) = self.voice_bridge_stop.lock().unwrap_or_else(|error| error.into_inner()).take() {
+			stop.store(true, Ordering::Release);
+		}
+		if let Some(bridge) = self.voice_bridge.lock().unwrap_or_else(|error| error.into_inner()).take() {
+			let _ = bridge.join();
+		}
+		self.voice_status.store(VOICE_STATUS_IDLE, Ordering::Release);
+	}
+
+	pub fn voice_status(&self) -> i32 {
+		self.voice_status.load(Ordering::Acquire)
 	}
 
 	/// Converts one 20 ms PCM16 microphone block to the voice pipeline's float format.
@@ -239,11 +358,40 @@ pub fn create_session() -> i64 {
 }
 
 pub fn close_session(handle: i64) -> bool {
-	registry()
+	let Some(session) = registry()
 		.lock()
 		.unwrap_or_else(|error| error.into_inner())
 		.remove(&handle)
-		.is_some()
+	else {
+		return false;
+	};
+	session.stop_voice();
+	true
+}
+
+fn voice_runtime() -> &'static Runtime {
+	static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+	RUNTIME.get_or_init(|| {
+		Builder::new_multi_thread()
+			.worker_threads(2)
+			.thread_name("kitcord-voice")
+			.enable_all()
+			.build()
+			.expect("Kitcord voice runtime could not start")
+	})
+}
+
+fn voice_status_code(status: Status) -> i32 {
+	match status {
+		Status::Connecting => VOICE_STATUS_CONNECTING,
+		Status::Discovering => VOICE_STATUS_DISCOVERING,
+		Status::TransportReady => VOICE_STATUS_TRANSPORT_READY,
+		Status::Securing => VOICE_STATUS_SECURING,
+		Status::WaitingForPeer => VOICE_STATUS_WAITING,
+		Status::Ready { .. } => VOICE_STATUS_READY,
+		Status::RemoteAudio => VOICE_STATUS_REMOTE_AUDIO,
+		_ => VOICE_STATUS_OTHER,
+	}
 }
 
 pub fn get_session(handle: i64) -> Option<Arc<MediaSession>> {

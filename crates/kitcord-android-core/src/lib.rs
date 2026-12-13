@@ -1,21 +1,21 @@
 //! Android-facing boundary for Kitcord.
 //!
-//! This crate deliberately starts with a small, testable JNI surface. Android owns UI,
-//! permissions, camera/microphone capture and lifecycle; Rust owns portable application logic.
-//! Network authentication and transport are not wired into this boundary yet.
+//! Android owns lifecycle, permissions and device capture. Rust owns the reusable protocol,
+//! call transport and bounded media queues. The Android app supplies ephemeral voice-server
+//! credentials after a call has been joined; account login credentials are not accepted here.
 
 mod media;
 
+use client_core::voice::{Secret as VoiceSecret, VoiceConnection};
 use jni::{
 	JNIEnv,
-	objects::{JByteArray, JObject, JShortArray},
+	objects::{JByteArray, JObject, JShortArray, JString},
 	sys::{jint, jlong, jstring},
 };
+use model::Id;
 
-/// Version reported to the Kotlin application.
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Stable, UI-independent lifecycle states exposed to the Android layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum CoreState {
@@ -36,30 +36,22 @@ impl CoreState {
 	}
 }
 
-/// JNI: dev.kitcord.app.NativeCore.nativeVersion()
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVersion(
 	mut env: JNIEnv,
 	_this: JObject,
 ) -> jstring {
-	env.new_string(CORE_VERSION)
-		.expect("JNI string allocation failed")
-		.into_raw()
+	env.new_string(CORE_VERSION).expect("JNI string allocation failed").into_raw()
 }
 
-/// JNI: dev.kitcord.app.NativeCore.nativeInitialState()
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeInitialState(
 	mut env: JNIEnv,
 	_this: JObject,
 ) -> jstring {
-	env.new_string(CoreState::Stopped.label())
-		.expect("JNI string allocation failed")
-		.into_raw()
+	env.new_string(CoreState::Stopped.label()).expect("JNI string allocation failed").into_raw()
 }
 
-/// JNI: dev.kitcord.app.NativeCore.nativeProtocolModuleCount()
-/// A small integration probe that ensures the protocol crate is linked into the Android core.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeProtocolModuleCount(
 	_env: JNIEnv,
@@ -69,7 +61,6 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeProtocolModuleCount
 	1
 }
 
-/// Opens one bounded media session for the current Android call/media workers.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeOpenMediaSession(
 	_env: JNIEnv,
@@ -78,7 +69,6 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeOpenMediaSession(
 	media::create_session()
 }
 
-/// Closes the handle. Any Rust worker retaining the session Arc can finish safely.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeCloseMediaSession(
 	_env: JNIEnv,
@@ -88,7 +78,85 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeCloseMediaSession(
 	media::close_session(handle);
 }
 
-/// Submits exactly one 20 ms, 48 kHz mono PCM16 microphone block.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStartVoice(
+	mut env: JNIEnv,
+	_this: JObject,
+	handle: jlong,
+	channel: jlong,
+	guild: jlong,
+	user: jlong,
+	peer: jlong,
+	session: JString,
+	token: JString,
+	endpoint: JString,
+) -> jint {
+	let Some(media_session) = media::get_session(handle) else {
+		return media::STATUS_INVALID_HANDLE;
+	};
+	if channel <= 0 || user <= 0 {
+		return media::STATUS_INVALID_CREDENTIALS;
+	}
+	let session = match env.get_string(&session) {
+		Ok(value) => value.to_string_lossy().into_owned(),
+		Err(_) => return media::STATUS_JNI_ERROR,
+	};
+	let token = match env.get_string(&token) {
+		Ok(value) => value.to_string_lossy().into_owned(),
+		Err(_) => return media::STATUS_JNI_ERROR,
+	};
+	let endpoint = match env.get_string(&endpoint) {
+		Ok(value) => value.to_string_lossy().into_owned(),
+		Err(_) => return media::STATUS_JNI_ERROR,
+	};
+	if endpoint.is_empty() || endpoint.len() > 2048 || endpoint.contains('\0') {
+		return media::STATUS_INVALID_CREDENTIALS;
+	}
+	let session = match VoiceSecret::new(session) {
+		Ok(secret) => secret,
+		Err(_) => return media::STATUS_INVALID_CREDENTIALS,
+	};
+	let token = match VoiceSecret::new(token) {
+		Ok(secret) => secret,
+		Err(_) => return media::STATUS_INVALID_CREDENTIALS,
+	};
+	let credentials = VoiceConnection {
+		channel: Id(channel as u64),
+		guild: (guild > 0).then_some(Id(guild as u64)),
+		user: Id(user as u64),
+		peer: (peer > 0).then_some(Id(peer as u64)),
+		session,
+		token,
+		endpoint,
+		request: 0,
+	};
+	match media_session.start_voice(credentials) {
+		Ok(()) => media::STATUS_OK,
+		Err(status) => status,
+	}
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVoiceStatus(
+	_env: JNIEnv,
+	_this: JObject,
+	handle: jlong,
+) -> jint {
+	media::get_session(handle)
+		.map_or(media::STATUS_INVALID_HANDLE, |session| session.voice_status())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStopVoice(
+	_env: JNIEnv,
+	_this: JObject,
+	handle: jlong,
+) {
+	if let Some(session) = media::get_session(handle) {
+		session.stop_voice();
+	}
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePushMicrophonePcm16(
 	mut env: JNIEnv,
@@ -117,7 +185,6 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePushMicrophonePcm16
 	}
 }
 
-/// Pulls one mixed PCM16 output block, filling silence when the Rust output queue is empty.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePullPlaybackPcm16(
 	mut env: JNIEnv,
@@ -144,14 +211,9 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePullPlaybackPcm16(
 	if env.set_short_array_region(&samples, 0, &pcm).is_err() {
 		return media::STATUS_JNI_ERROR;
 	}
-	if available {
-		media::AUDIO_SAMPLES_PER_FRAME as jint
-	} else {
-		0
-	}
+	if available { media::AUDIO_SAMPLES_PER_FRAME as jint } else { 0 }
 }
 
-/// Camera ingress accepts packed RGB24 frames. Rust validates and queues one frame at a time.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePushCameraRgb(
 	mut env: JNIEnv,
@@ -167,9 +229,7 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePushCameraRgb(
 	if width <= 0 || height <= 0 {
 		return media::STATUS_INVALID_FRAME;
 	}
-	let expected = (width as usize)
-		.checked_mul(height as usize)
-		.and_then(|size| size.checked_mul(3));
+	let expected = (width as usize).checked_mul(height as usize).and_then(|size| size.checked_mul(3));
 	let Some(expected) = expected.filter(|size| *size <= media::MAX_VIDEO_BYTES) else {
 		return media::STATUS_INVALID_FRAME;
 	};
@@ -192,7 +252,6 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePushCameraRgb(
 	}
 }
 
-/// Screen ingress accepts RGBA8888 with an explicit row stride from ImageReader/MediaProjection.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePushScreenRgba(
 	mut env: JNIEnv,

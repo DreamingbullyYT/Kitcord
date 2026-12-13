@@ -20,6 +20,31 @@ class AndroidMediaSession : AutoCloseable {
         CallAudioService.start(context, handle)
     }
 
+    /**
+     * Starts the Rust voice transport with short-lived voice-server credentials.
+     * These are not Discord account login credentials.
+     */
+    fun startVoice(
+        channel: Long,
+        guild: Long,
+        user: Long,
+        peer: Long,
+        session: String,
+        token: String,
+        endpoint: String,
+    ): Int {
+        check(!closed.get()) { "Media session is closed" }
+        return NativeCore.nativeStartVoice(
+            handle, channel, guild, user, peer, session, token, endpoint,
+        )
+    }
+
+    fun voiceStatus(): Int = NativeCore.nativeVoiceStatus(handle)
+
+    fun stopVoice() {
+        NativeCore.nativeStopVoice(handle)
+    }
+
     fun stopAudio(context: Context) {
         CallAudioService.stop(context)
     }

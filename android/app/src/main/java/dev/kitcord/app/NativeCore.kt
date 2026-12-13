@@ -15,6 +15,18 @@ object NativeCore {
 
     external fun nativeOpenMediaSession(): Long
     external fun nativeCloseMediaSession(handle: Long)
+    external fun nativeStartVoice(
+        handle: Long,
+        channel: Long,
+        guild: Long,
+        user: Long,
+        peer: Long,
+        session: String,
+        token: String,
+        endpoint: String,
+    ): Int
+    external fun nativeVoiceStatus(handle: Long): Int
+    external fun nativeStopVoice(handle: Long)
 
     /** Returns 0 on success, 1 when the bounded queue is full, or a negative error code. */
     external fun nativePushMicrophonePcm16(handle: Long, samples: ShortArray): Int
