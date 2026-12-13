@@ -441,7 +441,12 @@ impl Worker {
 	}
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "android"))]
+#[cfg(any(
+	target_os = "macos",
+	target_os = "windows",
+	target_os = "linux",
+	target_os = "android"
+))]
 pub(crate) fn maximum_bitrate(settings: Settings) -> u32 {
 	#[cfg(target_os = "windows")]
 	return capped_bitrate(

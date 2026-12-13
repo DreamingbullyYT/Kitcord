@@ -1030,7 +1030,9 @@ impl Backend {
 			}
 		}
 		#[cfg(target_os = "android")]
-		if codec != Codec::H264 { return None; }
+		if codec != Codec::H264 {
+			return None;
+		}
 		#[cfg(target_os = "android")]
 		let _ = prefer_hardware;
 		openh264::decoder::Decoder::new().ok().map(Self::Software)

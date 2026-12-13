@@ -411,19 +411,43 @@ pub const BUSY: &str = "The video decoder is falling behind.";
 pub const INVALID: &str = "The video could not be decoded safely.";
 pub const MAX_LIVE_DIMENSION: u32 = 3840;
 pub const MAX_LIVE_PIXELS: u64 = 3840 * 2160;
+
 pub fn check_live_dimensions(width: u32, height: u32) -> Result<(), &'static str> {
-    if width == 0 || height == 0 || width > MAX_LIVE_DIMENSION || height > MAX_LIVE_DIMENSION
-        || u64::from(width) * u64::from(height) > MAX_LIVE_PIXELS { Err(INVALID) } else { Ok(()) }
+	if width == 0
+		|| height == 0
+		|| width > MAX_LIVE_DIMENSION
+		|| height > MAX_LIVE_DIMENSION
+		|| u64::from(width) * u64::from(height) > MAX_LIVE_PIXELS
+	{
+		Err(INVALID)
+	} else {
+		Ok(())
+	}
 }
+
 fn rotate_rgba(rgba: &[u8], width: u32, height: u32, rotation: u32) -> (u32, u32, Vec<u8>) {
-    let (w,h)=(width as usize,height as usize);
-    if rotation == 0 || rgba.len() != w*h*4 { return (width,height,rgba.to_vec()); }
-    let (ow,oh)=if rotation==90||rotation==270 {(h,w)} else {(w,h)};
-    let mut out=vec![0;rgba.len()];
-    for y in 0..h { for x in 0..w {
-        let (dx,dy)=match rotation {90=>(h-1-y,x),180=>(w-1-x,h-1-y),270=>(y,w-1-x),_=>(x,y)};
-        let src=(y*w+x)*4; let dst=(dy*ow+dx)*4;
-        out[dst..dst+4].copy_from_slice(&rgba[src..src+4]);
-    }}
-    (ow as u32,oh as u32,out)
+	let (w, h) = (width as usize, height as usize);
+	if rotation == 0 || rgba.len() != w * h * 4 {
+		return (width, height, rgba.to_vec());
+	}
+	let (out_w, out_h) = if rotation == 90 || rotation == 270 {
+		(h, w)
+	} else {
+		(w, h)
+	};
+	let mut out = vec![0; rgba.len()];
+	for y in 0..h {
+		for x in 0..w {
+			let (dx, dy) = match rotation {
+				90 => (h - 1 - y, x),
+				180 => (w - 1 - x, h - 1 - y),
+				270 => (y, w - 1 - x),
+				_ => (x, y),
+			};
+			let source = (y * w + x) * 4;
+			let target = (dy * out_w + dx) * 4;
+			out[target..target + 4].copy_from_slice(&rgba[source..source + 4]);
+		}
+	}
+	(out_w as u32, out_h as u32, out)
 }

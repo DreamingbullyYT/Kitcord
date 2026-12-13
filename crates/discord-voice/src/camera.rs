@@ -194,7 +194,8 @@ impl Camera {
 			.spawn(move || {
 				// Declared first so it is released last, after the camera encoder.
 				let _teardown = teardown;
-				let result: Result<(), &'static str> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+				let result: Result<(), &'static str> =
+					std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 					#[cfg(target_os = "macos")]
 					{
 						objc2::rc::autoreleasepool(|_| {
