@@ -21,15 +21,15 @@ jobs:
         run: cargo metadata --no-deps --format-version 1
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Compile core crates
-        run: cargo check -p client-core -p discord-api -p discord-gateway -p discord-protocol -p model
+      - name: Compile Android bridge and portable core on host
+        run: cargo check -p kitcord-android-core -p client-core -p discord-api -p discord-gateway -p discord-protocol -p model
 
-  android-portability:
+  android-arm64:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - name: Check Android-portable protocol crates
-        run: cargo check -p model -p discord-protocol --target aarch64-linux-android
+      - name: Check Android JNI bridge and portable protocol crates
+        run: cargo check -p kitcord-android-core -p model -p discord-protocol --target aarch64-linux-android
