@@ -41,6 +41,7 @@ jobs:
 
           # Serein's UI and desktop executable are intentionally not part of Kitcord.
           rm -rf apps/desktop crates/ui vendor/egui Casks packaging
+          rm -rf .github/workflows/*
           mkdir -p .github/workflows
 
           python3 - <<'PY'
