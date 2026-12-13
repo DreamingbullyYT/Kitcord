@@ -6,7 +6,7 @@ mod audio_linux;
 #[cfg(all(test, not(target_os = "windows")))]
 #[path = "screen/audio_windows.rs"]
 mod audio_windows;
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[path = "screen/capture.rs"]
 mod capture;
 #[cfg(any(test, not(target_os = "linux")))]
@@ -37,7 +37,7 @@ use std::sync::{
 	mpsc,
 };
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::time::{Duration, Instant};
 
 pub const MAX_RAW_BYTES: usize = 3840 * 2160 * 4;
@@ -129,10 +129,13 @@ pub fn sources() -> Result<Vec<Source>, &'static str> {
 		}
 		Ok(sources)
 	}
-	#[cfg(not(target_os = "linux"))]
-	capture::sources()
+	#[cfg(any(target_os = "macos", target_os = "windows"))]
+	capture::sources(),
+	#[cfg(target_os = "android")]
+	Err("Android screen capture is provided by MediaProjection"),
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub struct Worker {
 	stop: Arc<AtomicBool>,
 	ready: Arc<AtomicBool>,
@@ -146,6 +149,7 @@ pub struct Worker {
 	updates: mpsc::SyncSender<Change>,
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub type ChangeResult = Result<(), Cow<'static, str>>;
 
 /// Commit capture or quality settings only after the replacement encoder is available.
@@ -249,6 +253,7 @@ impl Drop for SourceChange {
 	}
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl Worker {
 	pub fn start(
 		settings: Settings,
@@ -314,7 +319,7 @@ impl Worker {
 					&wake,
 				)
 				.map_err(Cow::Borrowed);
-				#[cfg(not(target_os = "linux"))]
+				#[cfg(any(target_os = "macos", target_os = "windows"))]
 				let result = encode_loop(
 					settings,
 					#[cfg(target_os = "windows")]
@@ -427,6 +432,7 @@ impl Worker {
 	}
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) fn maximum_bitrate(settings: Settings) -> u32 {
 	#[cfg(target_os = "windows")]
 	return capped_bitrate(
@@ -439,6 +445,7 @@ pub(crate) fn maximum_bitrate(settings: Settings) -> u32 {
 	settings.bit_rate()
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl Drop for Worker {
 	fn drop(&mut self) {
 		self.ready.store(false, Ordering::Release);
@@ -758,14 +765,14 @@ fn encode_loop(
 	Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn encoder_bitrate(bitrate: &AtomicU32, settings: Settings) -> u32 {
 	bitrate
 		.load(Ordering::Acquire)
 		.clamp(250_000, settings.bit_rate())
 }
 
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 fn retain_screen_frame(
 	latest: &mut Option<RawFrame>,
 	frame: Option<RawFrame>,
@@ -783,7 +790,7 @@ fn retain_screen_frame(
 /// Screen encoder preferring the platform hardware H.264 encoder (Media Foundation on
 /// Windows, VideoToolbox on macOS) and falling back to openh264 when it is unavailable or
 /// fails mid-stream.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 struct ScreenEncoder {
 	diagnostics: crate::diagnostics::EncoderRegistration,
 	software: Option<Encoder>,
@@ -794,7 +801,7 @@ struct ScreenEncoder {
 	bitrate: u32,
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl ScreenEncoder {
 	#[cfg(target_os = "windows")]
 	fn prepare_live_change(
@@ -924,6 +931,110 @@ pub(crate) fn software_rate_change(current: u32, target: u32) -> bool {
 	// Always honor congestion cuts of at least 15%; grow in 25% steps.
 	u64::from(target) * 100 <= u64::from(current) * 85
 		|| u64::from(target) * 100 >= u64::from(current) * 125
+}
+
+
+/// Software H.264 screen encoder for RGBA frames supplied by Android MediaProjection.
+#[cfg(target_os = "android")]
+pub struct AndroidEncoder {
+	settings: Settings,
+	software: Encoder,
+	i420: Vec<u8>,
+}
+
+#[cfg(target_os = "android")]
+impl AndroidEncoder {
+	pub fn new(settings: Settings) -> Result<Self, &'static str> {
+		if !settings.valid() {
+			return Err("Invalid Android screen-share settings");
+		}
+		Ok(Self {
+			software: encoder(settings, settings.bit_rate())?,
+			settings,
+			i420: Vec::new(),
+		})
+	}
+
+	/// Accepts ImageReader RGBA_8888 with its real row stride, converts to I420 and encodes.
+	pub fn encode(
+		&mut self,
+		frame: &RawFrame,
+		force_keyframe: bool,
+	) -> Result<(Vec<u8>, bool), &'static str> {
+		let (width, height) = validate_frame(frame)?;
+		let target_width = self.settings.width as usize;
+		let target_height = self.settings.height as usize;
+		if (width, height) != (target_width, target_height) {
+			return Err("MediaProjection frame size changed during the screen share");
+		}
+
+		let row_bytes = width.checked_mul(4).ok_or("Invalid RGBA frame stride")?;
+		let mut bgra = vec![0; row_bytes * height];
+		for row in 0..height {
+			let source_row = row * frame.stride;
+			let target_row = row * row_bytes;
+			for column in 0..width {
+				let source = source_row + column * 4;
+				let target = target_row + column * 4;
+				bgra[target..target + 4].copy_from_slice(&[
+					frame.data[source + 2],
+					frame.data[source + 1],
+					frame.data[source],
+					frame.data[source + 3],
+				]);
+			}
+		}
+		let packed = RawFrame {
+			width: frame.width,
+			height: frame.height,
+			stride: row_bytes,
+			data: bgra,
+		};
+		self.i420.resize(width * height * 3 / 2, 0);
+		convert::bgra_to_yuv420(
+			&packed,
+			width,
+			height,
+			convert::Chroma::Planar,
+			&mut self.i420,
+		)?;
+		let (y, chroma) = self.i420.split_at(width * height);
+		let (u, v) = chroma.split_at(width * height / 4);
+		encode_yuv(
+			&mut self.software,
+			&openh264::formats::YUVSlices::new(
+				(y, u, v),
+				(width, height),
+				(width, width / 2, width / 2),
+			),
+			force_keyframe,
+		)
+	}
+}
+
+/// Constructs the Video object consumed by the existing Go Live gateway transport.
+#[cfg(target_os = "android")]
+pub fn android_video(
+	settings: Settings,
+	frames: tokio::sync::mpsc::Receiver<EncodedFrame>,
+) -> Result<(Video, Arc<AtomicBool>), &'static str> {
+	if !settings.valid() {
+		return Err("Invalid Android screen-share settings");
+	}
+	let max_bitrate = settings.bit_rate();
+	let ready = Arc::new(AtomicBool::new(true));
+	let keyframe = Arc::new(AtomicBool::new(true));
+	let video = Video {
+		settings,
+		max_bitrate,
+		frames,
+		ready,
+		keyframe: keyframe.clone(),
+		bitrate: Arc::new(AtomicU32::new(max_bitrate)),
+		audio: None,
+		audio_epoch: Arc::new(AtomicU64::new(0)),
+	};
+	Ok((video, keyframe))
 }
 
 #[cfg(any(target_os = "windows", test))]
