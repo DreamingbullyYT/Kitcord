@@ -937,7 +937,6 @@ pub(crate) fn software_rate_change(current: u32, target: u32) -> bool {
 		|| u64::from(target) * 100 >= u64::from(current) * 125
 }
 
-
 /// Software H.264 screen encoder for RGBA frames supplied by Android MediaProjection.
 #[cfg(target_os = "android")]
 pub struct AndroidEncoder {
