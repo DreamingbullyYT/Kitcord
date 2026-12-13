@@ -12,6 +12,7 @@ mod microphone;
 mod mixer;
 mod presentation;
 pub mod screen;
+mod video_picture;
 mod stream_audio_receive;
 mod stream_playout;
 mod stream_sync;

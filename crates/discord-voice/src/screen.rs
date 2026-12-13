@@ -441,7 +441,7 @@ impl Worker {
 	}
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "android"))]
 pub(crate) fn maximum_bitrate(settings: Settings) -> u32 {
 	#[cfg(target_os = "windows")]
 	return capped_bitrate(
@@ -471,7 +471,7 @@ fn capped_bitrate(preset: u32, kbps: Option<&str>) -> u32 {
 
 /// Captures, encodes and sends frames until the share stops or capture fails. A failure's
 /// reason is owned so it can carry the Windows error code of a failed audio capture.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[allow(clippy::too_many_arguments)] // Media outputs of one explicitly started capture.
 fn encode_loop(
 	settings: Settings,

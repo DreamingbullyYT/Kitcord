@@ -188,6 +188,7 @@ pub(crate) enum CaptureError {
 }
 pub(crate) const CAPTURE_ERROR_SLOTS: usize = CaptureError::Other as usize + 1;
 
+#[cfg(not(target_os = "android"))]
 impl CaptureError {
 	pub(crate) fn from_kind(kind: cpal::ErrorKind) -> Self {
 		match kind {
