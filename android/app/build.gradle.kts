@@ -20,10 +20,11 @@ val buildRustCore = tasks.register<Exec>("buildRustCore") {
         environment("CC_aarch64_linux_android", ndkBin.resolve("aarch64-linux-android26-clang").absolutePath)
         environment("AR_aarch64_linux_android", ndkBin.resolve("llvm-ar").absolutePath)
         environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", ndkBin.resolve("aarch64-linux-android26-clang").absolutePath)
-        environment(
-            "BINDGEN_EXTRA_CLANG_ARGS",
-            "--target=aarch64-linux-android26 --sysroot=$ndkHome/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-        )
+        val bindgenArgs = "--target=aarch64-linux-android26 --sysroot=$ndkHome/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+        environment("API_LEVEL", "26")
+        environment("BINDGEN_EXTRA_CLANG_ARGS", bindgenArgs)
+        environment("BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android", bindgenArgs)
+        environment("BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android", bindgenArgs)
     }
     commandLine(
         "cargo", "ndk",
