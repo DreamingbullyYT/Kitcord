@@ -99,8 +99,10 @@ class AndroidAudioEngine(
         try {
             record.startRecording()
             track.play()
-            worker = Thread(::audioLoop, "kitcord-android-audio").apply {
-                priority = Process.THREAD_PRIORITY_URGENT_AUDIO
+            worker = Thread({
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+                audioLoop()
+            }, "kitcord-android-audio").apply {
                 start()
             }
         } catch (error: Throwable) {
