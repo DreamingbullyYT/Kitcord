@@ -4,11 +4,7 @@
 //! permissions, camera/microphone capture and lifecycle; Rust owns portable application logic.
 //! Network authentication and transport are not wired into this boundary yet.
 
-use jni::{
-	JNIEnv,
-	objects::JClass,
-	sys::jstring,
-};
+use jni::{JNIEnv, objects::JClass, sys::jstring};
 
 /// Version reported to the Kotlin application.
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
