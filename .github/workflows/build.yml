@@ -31,5 +31,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - name: Install Android Rust target
+        run: rustup target add aarch64-linux-android
       - name: Check Android JNI bridge and portable protocol crates
         run: cargo check -p kitcord-android-core -p model -p discord-protocol --target aarch64-linux-android
