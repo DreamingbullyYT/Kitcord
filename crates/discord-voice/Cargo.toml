@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 client-core.workspace = true
 model.workspace = true
-platform.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 wreq.workspace = true
@@ -22,7 +21,6 @@ openmls = { version = "=0.8.1", default-features = false }
 chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
 opus2 = { version = "=0.4.0", default-features = false, features = ["backend-libopus", "static", "bundled"] }
 rtrb = "=0.4.0"
-cpal = { version = "=0.18.2", default-features = false }
 sonora = { version = "=0.2.0", default-features = false }
 nnnoiseless = { version = "=0.5.2", default-features = false }
 deepfilternet.workspace = true
@@ -67,3 +65,7 @@ gstreamer-app = "=0.25.2"
 gstreamer-video = "=0.25.3"
 zbus = { version = "=5.19.0", default-features = false, features = ["tokio"] }
 x11-dl = "=2.21.0"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+platform.workspace = true
+cpal = { version = "=0.18.2", default-features = false }

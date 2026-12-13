@@ -1,5 +1,6 @@
 //! Discord DM and guild voice media. No bot manager, relay, recording, or key persistence.
 mod activity;
+#[cfg(not(target_os = "android"))]
 pub mod audio;
 pub mod camera;
 mod capture;
