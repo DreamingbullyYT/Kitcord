@@ -6,7 +6,7 @@
 
 use jni::{
 	JNIEnv,
-	objects::{JClass, JString},
+	objects::JClass,
 	sys::jstring,
 };
 
@@ -25,12 +25,12 @@ pub enum CoreState {
 
 impl CoreState {
 	pub const fn label(self) -> &'static str {
-	    match self {
-	        Self::Stopped => "Stopped",
-	        Self::Starting => "Starting",
-	        Self::Ready => "Ready",
-	        Self::Failed => "Failed",
-	    }
+		match self {
+			Self::Stopped => "Stopped",
+			Self::Starting => "Starting",
+			Self::Ready => "Ready",
+			Self::Failed => "Failed",
+		}
 	}
 }
 
@@ -41,8 +41,8 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVersion(
 	_class: JClass,
 ) -> jstring {
 	env.new_string(CORE_VERSION)
-	    .expect("JNI string allocation failed")
-	    .into_raw()
+		.expect("JNI string allocation failed")
+		.into_raw()
 }
 
 /// JNI: dev.kitcord.app.NativeCore.nativeInitialState()
@@ -52,8 +52,8 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeInitialState(
 	_class: JClass,
 ) -> jstring {
 	env.new_string(CoreState::Stopped.label())
-	    .expect("JNI string allocation failed")
-	    .into_raw()
+		.expect("JNI string allocation failed")
+		.into_raw()
 }
 
 /// JNI: dev.kitcord.app.NativeCore.nativeProtocolModuleCount()
@@ -74,12 +74,12 @@ mod tests {
 
 	#[test]
 	fn lifecycle_labels_are_stable() {
-	    assert_eq!(CoreState::Stopped.label(), "Stopped");
-	    assert_eq!(CoreState::Ready.label(), "Ready");
+		assert_eq!(CoreState::Stopped.label(), "Stopped");
+		assert_eq!(CoreState::Ready.label(), "Ready");
 	}
 
 	#[test]
 	fn version_is_present() {
-	    assert!(!CORE_VERSION.is_empty());
+		assert!(!CORE_VERSION.is_empty());
 	}
 }
