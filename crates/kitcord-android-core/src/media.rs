@@ -220,10 +220,20 @@ impl MediaSession {
 			.lock()
 			.unwrap_or_else(|error| error.into_inner())
 			.take();
-		if let Some(stop) = self.voice_bridge_stop.lock().unwrap_or_else(|error| error.into_inner()).take() {
+		if let Some(stop) = self
+			.voice_bridge_stop
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
 			stop.store(true, Ordering::Release);
 		}
-		if let Some(bridge) = self.voice_bridge.lock().unwrap_or_else(|error| error.into_inner()).take() {
+		if let Some(bridge) = self
+			.voice_bridge
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
 			let _ = bridge.join();
 		}
 		self.voice_status
