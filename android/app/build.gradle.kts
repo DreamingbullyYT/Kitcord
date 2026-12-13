@@ -14,6 +14,13 @@ val buildRustCore = tasks.register<Exec>("buildRustCore") {
     description = "Builds the Kitcord Rust JNI core for Android arm64-v8a."
 
     workingDir = repositoryRoot
+    val ndkHome = System.getenv("ANDROID_NDK_HOME")
+    if (!ndkHome.isNullOrBlank()) {
+        val ndkBin = file("$ndkHome/toolchains/llvm/prebuilt/linux-x86_64/bin")
+        environment("CC_aarch64_linux_android", ndkBin.resolve("aarch64-linux-android26-clang").absolutePath)
+        environment("AR_aarch64_linux_android", ndkBin.resolve("llvm-ar").absolutePath)
+        environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", ndkBin.resolve("aarch64-linux-android26-clang").absolutePath)
+    }
     commandLine(
         "cargo", "ndk",
         "-t", "arm64-v8a",
