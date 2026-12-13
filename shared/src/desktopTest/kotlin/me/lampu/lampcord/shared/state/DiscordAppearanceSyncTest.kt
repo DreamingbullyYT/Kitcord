@@ -1,5 +1,6 @@
 package me.lampu.lampcord.shared.state
 
+import me.lampu.lampcord.shared.settings.DiscordThemeVariant
 import me.lampu.lampcord.shared.settings.ThemeMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -10,23 +11,23 @@ class DiscordAppearanceSyncTest {
     @Test
     fun mapsDiscordThemesToLocalAppearance() {
         assertEquals(
-            DiscordAppearance(ThemeMode.DARK, false),
+            DiscordAppearance(ThemeMode.DARK, false, DiscordThemeVariant.DARK),
             SettingsStore.mapDiscordAppearance("dark", syncAppearance = true)
         )
         assertEquals(
-            DiscordAppearance(ThemeMode.LIGHT, false),
+            DiscordAppearance(ThemeMode.LIGHT, false, DiscordThemeVariant.LIGHT),
             SettingsStore.mapDiscordAppearance("light", syncAppearance = true)
         )
         assertEquals(
-            DiscordAppearance(ThemeMode.DARK, true),
+            DiscordAppearance(ThemeMode.DARK, false, DiscordThemeVariant.ASH),
             SettingsStore.mapDiscordAppearance("darker", syncAppearance = true)
         )
         assertEquals(
-            DiscordAppearance(ThemeMode.DARK, true),
+            DiscordAppearance(ThemeMode.DARK, false, DiscordThemeVariant.ONYX),
             SettingsStore.mapDiscordAppearance("midnight", syncAppearance = true)
         )
         assertEquals(
-            DiscordAppearance(ThemeMode.DARK, true),
+            DiscordAppearance(ThemeMode.DARK, false, DiscordThemeVariant.ONYX),
             SettingsStore.mapDiscordAppearance("MIDNIGHT", syncAppearance = true)
         )
     }

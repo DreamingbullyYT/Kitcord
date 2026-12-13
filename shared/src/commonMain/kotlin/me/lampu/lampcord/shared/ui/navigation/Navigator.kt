@@ -37,6 +37,26 @@ class Navigator(
         }
     }
 
+    /**
+     * Returns to a route already represented by a top-level stack or the current
+     * stack. Top-level stacks are reset to their root so stale detail routes do
+     * not reappear when the user returns to that tab.
+     */
+    fun goBackTo(route: Screen): Boolean {
+        val targetTopLevelStack = state.backStacks[route]
+        if (targetTopLevelStack != null) {
+            state.topLevelRoute = route
+            while (targetTopLevelStack.size > 1) targetTopLevelStack.removeLastOrNull()
+            return true
+        }
+
+        val currentStack = state.backStacks[state.topLevelRoute] ?: return false
+        val targetIndex = currentStack.indexOfLast { it == route }
+        if (targetIndex < 0) return false
+        while (currentStack.size > targetIndex + 1) currentStack.removeLastOrNull()
+        return true
+    }
+
     fun goBack(): Boolean {
         val currentStack =
             state.backStacks[state.topLevelRoute]
