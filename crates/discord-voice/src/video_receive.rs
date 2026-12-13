@@ -1065,18 +1065,16 @@ impl Backend {
 	) -> Result<Option<(u32, u32)>, DecodeError> {
 		match self {
 			#[cfg(not(target_os = "android"))]
-			Self::Hardware(decoder) => {
-				decoder
-					.decode_timed(data, tag)
-					.map(|()| None)
-					.map_err(|error| {
-						if error == platform::video::BUSY {
-							DecodeError::Busy
-						} else {
-							DecodeError::Failed
-						}
-					})
-			}
+			Self::Hardware(decoder) => decoder
+				.decode_timed(data, tag)
+				.map(|()| None)
+				.map_err(|error| {
+					if error == platform::video::BUSY {
+						DecodeError::Busy
+					} else {
+						DecodeError::Failed
+					}
+				}),
 			Self::Software(decoder) => {
 				let decoded = match decoder.decode(data) {
 					Ok(Some(yuv)) => yuv,
@@ -1098,7 +1096,7 @@ impl Backend {
 				scratch.reserve_exact(bytes);
 				crate::video_picture::pack_plane(scratch, decoded.y(), luma_stride, width, height)
 					.and_then(|()| {
-						platform::video::pack_plane(
+						crate::video_picture::pack_plane(
 							scratch,
 							decoded.u(),
 							cb_stride,
@@ -1107,7 +1105,7 @@ impl Backend {
 						)
 					})
 					.and_then(|()| {
-						platform::video::pack_plane(
+						crate::video_picture::pack_plane(
 							scratch,
 							decoded.v(),
 							cr_stride,

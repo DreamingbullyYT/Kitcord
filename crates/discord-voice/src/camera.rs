@@ -196,24 +196,24 @@ impl Camera {
 				let _teardown = teardown;
 				let result: Result<(), &'static str> =
 					std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-					#[cfg(target_os = "macos")]
-					{
-						objc2::rc::autoreleasepool(|_| {
-							macos::run(&worker, device.as_deref(), &on_frame, &wake)
-						})
-					}
-					#[cfg(any(target_os = "windows", target_os = "linux"))]
-					{
-						run(&worker, device.as_deref(), &on_frame, &wake)
-					}
-					#[cfg(not(any(
-						target_os = "macos",
-						target_os = "windows",
-						target_os = "linux"
-					)))]
-					Err("Camera capture is unavailable on this platform")
-				}))
-				.unwrap_or(Err("Camera worker failed"));
+						#[cfg(target_os = "macos")]
+						{
+							objc2::rc::autoreleasepool(|_| {
+								macos::run(&worker, device.as_deref(), &on_frame, &wake)
+							})
+						}
+						#[cfg(any(target_os = "windows", target_os = "linux"))]
+						{
+							run(&worker, device.as_deref(), &on_frame, &wake)
+						}
+						#[cfg(not(any(
+							target_os = "macos",
+							target_os = "windows",
+							target_os = "linux"
+						)))]
+						Err("Camera capture is unavailable on this platform")
+					}))
+					.unwrap_or(Err("Camera worker failed"));
 				worker.active.store(false, Ordering::Release);
 				if !worker.stopped.load(Ordering::Acquire)
 					&& let Err(error) = result
