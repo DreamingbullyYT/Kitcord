@@ -19,6 +19,7 @@ import android.os.IBinder
  */
 class CallAudioService : Service() {
     private var engine: AndroidAudioEngine? = null
+    private var mediaHandle: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,6 +43,7 @@ class CallAudioService : Service() {
             return START_NOT_STICKY
         }
 
+        mediaHandle = handle
         createNotificationChannel()
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -74,6 +76,10 @@ class CallAudioService : Service() {
     private fun stopEngine() {
         engine?.close()
         engine = null
+        if (mediaHandle > 0L) {
+            NativeCore.nativeStopVoice(mediaHandle)
+            mediaHandle = 0L
+        }
     }
 
     private fun createNotificationChannel() {

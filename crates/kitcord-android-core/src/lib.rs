@@ -160,7 +160,7 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStartScreenStream(
 	let Some(media_session) = media::get_session(handle) else {
 		return media::STATUS_INVALID_HANDLE;
 	};
-	if channel <= 0 || guild <= 0 || user <= 0 || width <= 0 || height <= 0 || fps <= 0 {
+	if channel <= 0 || user <= 0 || width <= 0 || height <= 0 || fps <= 0 {
 		return media::STATUS_INVALID_CREDENTIALS;
 	}
 	let session = match env.get_string(&session) {
@@ -188,7 +188,7 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStartScreenStream(
 	};
 	let credentials = VoiceConnection {
 		channel: Id(channel as u64),
-		guild: Some(Id(guild as u64)),
+		guild: (guild > 0).then_some(Id(guild as u64)),
 		user: Id(user as u64),
 		peer: (peer > 0).then_some(Id(peer as u64)),
 		session,

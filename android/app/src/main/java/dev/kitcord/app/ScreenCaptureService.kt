@@ -155,6 +155,9 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopCapture(stopProjection: Boolean) {
+        if (mediaHandle > 0L) {
+            NativeCore.nativeStopScreenStream(mediaHandle)
+        }
         imageReader?.setOnImageAvailableListener(null, null)
         virtualDisplay?.release()
         virtualDisplay = null
