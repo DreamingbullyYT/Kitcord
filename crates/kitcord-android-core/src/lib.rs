@@ -196,12 +196,7 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStartScreenStream(
 		endpoint,
 		request: 0,
 	};
-	match media_session.start_screen_stream(
-		credentials,
-		width as u32,
-		height as u32,
-		fps as u32,
-	) {
+	match media_session.start_screen_stream(credentials, width as u32, height as u32, fps as u32) {
 		Ok(()) => media::STATUS_OK,
 		Err(status) => status,
 	}

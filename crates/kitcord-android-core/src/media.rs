@@ -9,7 +9,6 @@ use discord_voice::{
 	camera::{AndroidEncoder, request_keyframe},
 	camera_video::Frame as CameraVideoFrame,
 	run_stream, run_with_identity, screen,
-
 };
 use model::Id;
 use std::{
@@ -368,7 +367,8 @@ impl MediaSession {
 		height: u32,
 		fps: u32,
 	) -> Result<(), i32> {
-		if self.screen_task
+		if self
+			.screen_task
 			.lock()
 			.unwrap_or_else(|error| error.into_inner())
 			.as_ref()
@@ -393,7 +393,9 @@ impl MediaSession {
 		if !settings.valid() {
 			return Err(STATUS_INVALID_FRAME);
 		}
-		let raw_frames = self.take_screen_receiver().ok_or(STATUS_VOICE_NOT_STARTED)?;
+		let raw_frames = self
+			.take_screen_receiver()
+			.ok_or(STATUS_VOICE_NOT_STARTED)?;
 		let (encoded_send, encoded_receive) = tokio::sync::mpsc::channel::<screen::EncodedFrame>(2);
 		let (video, keyframe) =
 			screen::android_video(settings, encoded_receive).map_err(|_| STATUS_INVALID_FRAME)?;
@@ -506,7 +508,8 @@ impl MediaSession {
 		{
 			let _ = worker.join();
 		}
-		self.screen_status.store(SCREEN_STATUS_IDLE, Ordering::Release);
+		self.screen_status
+			.store(SCREEN_STATUS_IDLE, Ordering::Release);
 	}
 
 	pub fn screen_status(&self) -> i32 {
