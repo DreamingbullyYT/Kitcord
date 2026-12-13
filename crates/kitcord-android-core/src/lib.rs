@@ -41,7 +41,9 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVersion(
 	mut env: JNIEnv,
 	_this: JObject,
 ) -> jstring {
-	env.new_string(CORE_VERSION).expect("JNI string allocation failed").into_raw()
+	env.new_string(CORE_VERSION)
+		.expect("JNI string allocation failed")
+		.into_raw()
 }
 
 #[unsafe(no_mangle)]
@@ -49,7 +51,9 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeInitialState(
 	mut env: JNIEnv,
 	_this: JObject,
 ) -> jstring {
-	env.new_string(CoreState::Stopped.label()).expect("JNI string allocation failed").into_raw()
+	env.new_string(CoreState::Stopped.label())
+		.expect("JNI string allocation failed")
+		.into_raw()
 }
 
 #[unsafe(no_mangle)]
@@ -142,8 +146,9 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVoiceStatus(
 	_this: JObject,
 	handle: jlong,
 ) -> jint {
-	media::get_session(handle)
-		.map_or(media::STATUS_INVALID_HANDLE, |session| session.voice_status())
+	media::get_session(handle).map_or(media::STATUS_INVALID_HANDLE, |session| {
+		session.voice_status()
+	})
 }
 
 #[unsafe(no_mangle)]
@@ -211,7 +216,11 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePullPlaybackPcm16(
 	if env.set_short_array_region(&samples, 0, &pcm).is_err() {
 		return media::STATUS_JNI_ERROR;
 	}
-	if available { media::AUDIO_SAMPLES_PER_FRAME as jint } else { 0 }
+	if available {
+		media::AUDIO_SAMPLES_PER_FRAME as jint
+	} else {
+		0
+	}
 }
 
 #[unsafe(no_mangle)]
@@ -229,7 +238,9 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePushCameraRgb(
 	if width <= 0 || height <= 0 {
 		return media::STATUS_INVALID_FRAME;
 	}
-	let expected = (width as usize).checked_mul(height as usize).and_then(|size| size.checked_mul(3));
+	let expected = (width as usize)
+		.checked_mul(height as usize)
+		.and_then(|size| size.checked_mul(3));
 	let Some(expected) = expected.filter(|size| *size <= media::MAX_VIDEO_BYTES) else {
 		return media::STATUS_INVALID_FRAME;
 	};

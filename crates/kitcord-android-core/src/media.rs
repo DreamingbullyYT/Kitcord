@@ -112,23 +112,38 @@ impl MediaSession {
 		}
 	}
 
-
 	/// Starts the existing voice transport with short-lived voice-server credentials.
 	pub fn start_voice(&self, credentials: VoiceConnection) -> Result<(), i32> {
-		let mut task_slot = self.voice_task.lock().unwrap_or_else(|error| error.into_inner());
+		let mut task_slot = self
+			.voice_task
+			.lock()
+			.unwrap_or_else(|error| error.into_inner());
 		if task_slot.as_ref().is_some_and(|task| !task.is_finished()) {
 			return Err(STATUS_VOICE_BUSY);
 		}
 		task_slot.take();
 
-		if let Some(stop) = self.voice_bridge_stop.lock().unwrap_or_else(|error| error.into_inner()).take() {
+		if let Some(stop) = self
+			.voice_bridge_stop
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
 			stop.store(true, Ordering::Release);
 		}
-		if let Some(bridge) = self.voice_bridge.lock().unwrap_or_else(|error| error.into_inner()).take() {
+		if let Some(bridge) = self
+			.voice_bridge
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
 			let _ = bridge.join();
 		}
-		let microphone = self.take_microphone_receiver().ok_or(STATUS_VOICE_NOT_STARTED)?;
-		let (playback_send, playback_receive) = mpsc::sync_channel::<PlaybackFrame>(AUDIO_QUEUE_FRAMES);
+		let microphone = self
+			.take_microphone_receiver()
+			.ok_or(STATUS_VOICE_NOT_STARTED)?;
+		let (playback_send, playback_receive) =
+			mpsc::sync_channel::<PlaybackFrame>(AUDIO_QUEUE_FRAMES);
 		let output = self.playback_send.clone();
 		let bridge_stop = Arc::new(AtomicBool::new(false));
 		let stop_for_thread = bridge_stop.clone();
@@ -167,30 +182,52 @@ impl MediaSession {
 			)
 			.await;
 			status.store(
-				if result.is_ok() { VOICE_STATUS_IDLE } else { VOICE_STATUS_FAILED },
+				if result.is_ok() {
+					VOICE_STATUS_IDLE
+				} else {
+					VOICE_STATUS_FAILED
+				},
 				Ordering::Release,
 			);
 		});
 
-		*self.voice_controls.lock().unwrap_or_else(|error| error.into_inner()) = Some(control_send);
-		*self.voice_bridge_stop.lock().unwrap_or_else(|error| error.into_inner()) = Some(bridge_stop);
-		*self.voice_bridge.lock().unwrap_or_else(|error| error.into_inner()) = Some(bridge);
+		*self
+			.voice_controls
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(control_send);
+		*self
+			.voice_bridge_stop
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(bridge_stop);
+		*self
+			.voice_bridge
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(bridge);
 		*task_slot = Some(task);
 		Ok(())
 	}
 
 	pub fn stop_voice(&self) {
-		if let Some(task) = self.voice_task.lock().unwrap_or_else(|error| error.into_inner()).take() {
+		if let Some(task) = self
+			.voice_task
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
 			task.abort();
 		}
-		self.voice_controls.lock().unwrap_or_else(|error| error.into_inner()).take();
+		self.voice_controls
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take();
 		if let Some(stop) = self.voice_bridge_stop.lock().unwrap_or_else(|error| error.into_inner()).take() {
 			stop.store(true, Ordering::Release);
 		}
 		if let Some(bridge) = self.voice_bridge.lock().unwrap_or_else(|error| error.into_inner()).take() {
 			let _ = bridge.join();
 		}
-		self.voice_status.store(VOICE_STATUS_IDLE, Ordering::Release);
+		self.voice_status
+			.store(VOICE_STATUS_IDLE, Ordering::Release);
 	}
 
 	pub fn voice_status(&self) -> i32 {
