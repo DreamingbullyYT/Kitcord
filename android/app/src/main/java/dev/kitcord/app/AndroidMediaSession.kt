@@ -3,6 +3,17 @@ package dev.kitcord.app
 import android.content.Context
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Ephemeral credentials returned by Discord after joining the corresponding voice gateway. */
+data class AndroidVoiceServerCredentials(
+    val channel: Long,
+    val guild: Long,
+    val user: Long,
+    val peer: Long,
+    val session: String,
+    val token: String,
+    val endpoint: String,
+)
+
 /**
  * Owns one native media handle for the lifetime of a call/media session.
  * The handle is closed only after the associated Android capture services have stopped.
@@ -75,7 +86,37 @@ class AndroidMediaSession : AutoCloseable {
         requester.request(handle)
     }
 
+    /**
+     * Starts the separate Go Live gateway using the active call's shared DAVE identity.
+     * Android's consent prompt is shown next; only after approval is MediaProjection started.
+     */
+    fun startScreenShare(
+        requester: ScreenCaptureRequester,
+        credentials: AndroidVoiceServerCredentials,
+        fps: Int = 30,
+    ) {
+        check(!closed.get()) { "Media session is closed" }
+        requester.request(handle, fps) { width, height ->
+            NativeCore.nativeStartScreenStream(
+                handle,
+                credentials.channel,
+                credentials.guild,
+                credentials.user,
+                credentials.peer,
+                credentials.session,
+                credentials.token,
+                credentials.endpoint,
+                width,
+                height,
+                fps,
+            ) == 0
+        }
+    }
+
+    fun screenStreamStatus(): Int = NativeCore.nativeScreenStreamStatus(handle)
+
     fun stopScreenCapture(context: Context) {
+        NativeCore.nativeStopScreenStream(handle)
         ScreenCaptureService.stop(context)
     }
 

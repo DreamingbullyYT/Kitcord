@@ -23,6 +23,8 @@ class ScreenCaptureRequester(
         val width: Int,
         val height: Int,
         val densityDpi: Int,
+        val fps: Int,
+        val beforeCapture: (Int, Int) -> Boolean,
     )
 
     private var pending: Pending? = null
@@ -37,6 +39,10 @@ class ScreenCaptureRequester(
             onCancelled()
             return@registerForActivityResult
         }
+        if (!request.beforeCapture(request.width, request.height)) {
+            onCancelled()
+            return@registerForActivityResult
+        }
         ScreenCaptureService.start(
             activity,
             result.resultCode,
@@ -48,8 +54,17 @@ class ScreenCaptureRequester(
         )
     }
 
-    fun request(mediaHandle: Long) {
+    /**
+     * [beforeCapture] configures the Rust encoder/Go Live transport with the exact selected
+     * dimensions before the MediaProjection service begins sending frames.
+     */
+    fun request(
+        mediaHandle: Long,
+        fps: Int = 30,
+        beforeCapture: (width: Int, height: Int) -> Boolean = { _, _ -> true },
+    ) {
         require(mediaHandle > 0L)
+        require(fps in setOf(15, 30, 60, 90, 120))
         check(pending == null) { "A screen capture request is already in progress" }
 
         val (screenWidth, screenHeight) = displaySize()
@@ -57,11 +72,11 @@ class ScreenCaptureRequester(
             1.0,
             min(3840.0 / screenWidth.toDouble(), 2160.0 / screenHeight.toDouble()),
         )
-        val width = (screenWidth * scale).roundToInt().coerceAtLeast(1)
-        val height = (screenHeight * scale).roundToInt().coerceAtLeast(1)
+        val width = (screenWidth * scale).roundToInt().coerceAtLeast(2) and -2
+        val height = (screenHeight * scale).roundToInt().coerceAtLeast(2) and -2
         val densityDpi = activity.resources.displayMetrics.densityDpi
 
-        pending = Pending(mediaHandle, width, height, densityDpi)
+        pending = Pending(mediaHandle, width, height, densityDpi, fps, beforeCapture)
         val manager = activity.getSystemService(MediaProjectionManager::class.java)
         launcher.launch(manager.createScreenCaptureIntent())
     }

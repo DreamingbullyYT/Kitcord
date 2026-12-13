@@ -29,6 +29,22 @@ object NativeCore {
     external fun nativeSetCameraGeneration(handle: Long, generation: Long): Int
     external fun nativeStopVoice(handle: Long)
 
+    external fun nativeStartScreenStream(
+        handle: Long,
+        channel: Long,
+        guild: Long,
+        user: Long,
+        peer: Long,
+        session: String,
+        token: String,
+        endpoint: String,
+        width: Int,
+        height: Int,
+        fps: Int,
+    ): Int
+    external fun nativeScreenStreamStatus(handle: Long): Int
+    external fun nativeStopScreenStream(handle: Long)
+
     /** Returns 0 on success, 1 when the bounded queue is full, or a negative error code. */
     external fun nativePushMicrophonePcm16(handle: Long, samples: ShortArray): Int
 
