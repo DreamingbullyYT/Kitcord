@@ -1375,7 +1375,7 @@ impl Worker {
 		(self.sink)(RemoteFrame {
 			presentation,
 			user,
-			picture: platform::video::Picture {
+			picture: crate::video_picture::Picture {
 				width,
 				height,
 				layout: crate::video_picture::Layout::I420,
