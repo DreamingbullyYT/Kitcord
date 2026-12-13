@@ -71,6 +71,7 @@ class AndroidMediaSession : AutoCloseable {
 
     fun stop(context: Context) {
         if (!closed.get()) {
+            stopVoice()
             CallAudioService.stop(context)
             CameraCaptureService.stop(context)
             ScreenCaptureService.stop(context)
