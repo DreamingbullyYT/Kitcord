@@ -5,10 +5,11 @@
 
 use client_core::voice::{Secret as VoiceSecret, VoiceConnection};
 use discord_voice::{
-	Controls, PlaybackFrame, Status,
+	Controls, Identity, PlaybackFrame, Status,
 	camera::{AndroidEncoder, request_keyframe},
 	camera_video::Frame as CameraVideoFrame,
-	run as run_voice,
+	run_stream, run_with_identity, screen,
+
 };
 use model::Id;
 use std::{
@@ -54,6 +55,12 @@ pub const VOICE_STATUS_REMOTE_AUDIO: i32 = 7;
 pub const VOICE_STATUS_OTHER: i32 = 8;
 pub const VOICE_STATUS_FAILED: i32 = 9;
 
+pub const SCREEN_STATUS_IDLE: i32 = 0;
+pub const SCREEN_STATUS_CONNECTING: i32 = 1;
+pub const SCREEN_STATUS_SECURING: i32 = 2;
+pub const SCREEN_STATUS_READY: i32 = 3;
+pub const SCREEN_STATUS_FAILED: i32 = 4;
+
 pub type AudioFrame = [f32; AUDIO_SAMPLES_PER_FRAME];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +101,11 @@ pub struct MediaSession {
 	camera_generation: Arc<AtomicI64>,
 	camera_bridge: Mutex<Option<ThreadJoinHandle<()>>>,
 	camera_bridge_stop: Mutex<Option<Arc<AtomicBool>>>,
+	voice_identity: Mutex<Option<Arc<Identity>>>,
+	screen_task: Mutex<Option<JoinHandle<()>>>,
+	screen_bridge: Mutex<Option<ThreadJoinHandle<()>>>,
+	screen_bridge_stop: Mutex<Option<Arc<AtomicBool>>>,
+	screen_status: Arc<AtomicI32>,
 }
 
 impl MediaSession {
@@ -120,6 +132,11 @@ impl MediaSession {
 			camera_generation: Arc::new(AtomicI64::new(0)),
 			camera_bridge: Mutex::new(None),
 			camera_bridge_stop: Mutex::new(None),
+			voice_identity: Mutex::new(None),
+			screen_task: Mutex::new(None),
+			screen_bridge: Mutex::new(None),
+			screen_bridge_stop: Mutex::new(None),
+			screen_status: Arc::new(AtomicI32::new(SCREEN_STATUS_IDLE)),
 		}
 	}
 
@@ -231,19 +248,22 @@ impl MediaSession {
 		let status = self.voice_status.clone();
 		status.store(VOICE_STATUS_CONNECTING, Ordering::Release);
 		let emit_status = status.clone();
+		let identity = Identity::generate();
+		let task_identity = identity.clone();
 		let task = voice_runtime().spawn(async move {
-			let result = run_voice(
+			let result = run_with_identity(
 				credentials,
 				microphone,
 				playback_send,
 				control_receive,
 				Some(camera_receive),
 				None,
-				None,
+				[None, None],
 				move |event| {
 					emit_status.store(voice_status_code(event), Ordering::Release);
 					Ok(())
 				},
+				task_identity,
 			)
 			.await;
 			status.store(
@@ -276,11 +296,16 @@ impl MediaSession {
 			.camera_bridge
 			.lock()
 			.unwrap_or_else(|error| error.into_inner()) = Some(camera_bridge);
+		*self
+			.voice_identity
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(identity);
 		*task_slot = Some(task);
 		Ok(())
 	}
 
 	pub fn stop_voice(&self) {
+		self.stop_screen_stream();
 		self.set_camera_generation(0);
 		if let Some(task) = self
 			.voice_task
@@ -326,8 +351,166 @@ impl MediaSession {
 		{
 			let _ = bridge.join();
 		}
+		self.voice_identity
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take();
 		self.voice_status
 			.store(VOICE_STATUS_IDLE, Ordering::Release);
+	}
+
+	/// Starts the existing Go Live stream transport using the call's DAVE identity.
+	/// The stream gateway has its own short-lived credentials returned by Discord.
+	pub fn start_screen_stream(
+		&self,
+		credentials: VoiceConnection,
+		width: u32,
+		height: u32,
+		fps: u32,
+	) -> Result<(), i32> {
+		if self.screen_task
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.as_ref()
+			.is_some_and(|task| !task.is_finished())
+		{
+			return Err(STATUS_VOICE_BUSY);
+		}
+		let identity = self
+			.voice_identity
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.clone()
+			.ok_or(STATUS_VOICE_NOT_STARTED)?;
+		let settings = screen::Settings {
+			source: screen::SourceId::Display(1),
+			width,
+			height,
+			fps,
+			cursor: true,
+			audio: false,
+		};
+		if !settings.valid() {
+			return Err(STATUS_INVALID_FRAME);
+		}
+		let raw_frames = self.take_screen_receiver().ok_or(STATUS_VOICE_NOT_STARTED)?;
+		let (encoded_send, encoded_receive) = tokio::sync::mpsc::channel::<screen::EncodedFrame>(2);
+		let (video, keyframe) =
+			screen::android_video(settings, encoded_receive).map_err(|_| STATUS_INVALID_FRAME)?;
+		let stop = Arc::new(AtomicBool::new(false));
+		let stop_for_worker = stop.clone();
+		let status = self.screen_status.clone();
+		status.store(SCREEN_STATUS_CONNECTING, Ordering::Release);
+		let worker = thread::Builder::new()
+			.name("kitcord-android-screen-encoder".into())
+			.spawn(move || {
+				let mut encoder = match screen::AndroidEncoder::new(settings) {
+					Ok(encoder) => encoder,
+					Err(_) => {
+						status.store(SCREEN_STATUS_FAILED, Ordering::Release);
+						return;
+					}
+				};
+				let origin = std::time::Instant::now();
+				while !stop_for_worker.load(Ordering::Acquire) {
+					let raw = match raw_frames.recv_timeout(Duration::from_millis(50)) {
+						Ok(frame) => frame,
+						Err(mpsc::RecvTimeoutError::Timeout) => continue,
+						Err(mpsc::RecvTimeoutError::Disconnected) => break,
+					};
+					if raw.format != VideoFormat::Rgba8888 {
+						status.store(SCREEN_STATUS_FAILED, Ordering::Release);
+						break;
+					}
+					let frame = screen::RawFrame {
+						width: raw.width,
+						height: raw.height,
+						stride: raw.stride,
+						data: raw.data,
+					};
+					let force_keyframe = keyframe.swap(false, Ordering::AcqRel);
+					let (data, is_keyframe) = match encoder.encode(&frame, force_keyframe) {
+						Ok(encoded) => encoded,
+						Err(_) => {
+							keyframe.store(true, Ordering::Release);
+							continue;
+						}
+					};
+					if data.is_empty() {
+						continue;
+					}
+					let timestamp = (origin.elapsed().as_micros().saturating_mul(90) / 1_000)
+						.min(u128::from(u32::MAX)) as u32;
+					let encoded = screen::EncodedFrame {
+						data,
+						timestamp,
+						keyframe: is_keyframe,
+						settings: None,
+					};
+					if encoded_send.try_send(encoded).is_err() {
+						keyframe.store(true, Ordering::Release);
+					}
+				}
+			})
+			.map_err(|_| STATUS_JNI_ERROR)?;
+		let stream_status = self.screen_status.clone();
+		let task = voice_runtime().spawn(async move {
+			let result = run_stream(credentials, identity, video, move |event| {
+				stream_status.store(screen_status_code(event), Ordering::Release);
+				Ok(())
+			})
+			.await;
+			if result.is_err() {
+				stream_status.store(SCREEN_STATUS_FAILED, Ordering::Release);
+			} else {
+				stream_status.store(SCREEN_STATUS_IDLE, Ordering::Release);
+			}
+		});
+		*self
+			.screen_bridge_stop
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(stop);
+		*self
+			.screen_bridge
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(worker);
+		*self
+			.screen_task
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(task);
+		Ok(())
+	}
+
+	pub fn stop_screen_stream(&self) {
+		if let Some(task) = self
+			.screen_task
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
+			task.abort();
+		}
+		if let Some(stop) = self
+			.screen_bridge_stop
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
+			stop.store(true, Ordering::Release);
+		}
+		if let Some(worker) = self
+			.screen_bridge
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
+			let _ = worker.join();
+		}
+		self.screen_status.store(SCREEN_STATUS_IDLE, Ordering::Release);
+	}
+
+	pub fn screen_status(&self) -> i32 {
+		self.screen_status.load(Ordering::Acquire)
 	}
 
 	pub fn set_camera_generation(&self, generation: i64) -> i32 {
@@ -532,6 +715,15 @@ fn voice_runtime() -> &'static Runtime {
 			.build()
 			.expect("Kitcord voice runtime could not start")
 	})
+}
+
+fn screen_status_code(status: Status) -> i32 {
+	match status {
+		Status::Connecting => SCREEN_STATUS_CONNECTING,
+		Status::Securing => SCREEN_STATUS_SECURING,
+		Status::Ready { .. } | Status::RemoteAudio => SCREEN_STATUS_READY,
+		_ => SCREEN_STATUS_READY,
+	}
 }
 
 fn voice_status_code(status: Status) -> i32 {

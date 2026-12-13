@@ -140,6 +140,95 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStartVoice(
 	}
 }
 
+/// Starts the Android Go Live stream using the existing call's shared DAVE identity.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStartScreenStream(
+	mut env: JNIEnv,
+	_this: JObject,
+	handle: jlong,
+	channel: jlong,
+	guild: jlong,
+	user: jlong,
+	peer: jlong,
+	session: JString,
+	token: JString,
+	endpoint: JString,
+	width: jint,
+	height: jint,
+	fps: jint,
+) -> jint {
+	let Some(media_session) = media::get_session(handle) else {
+		return media::STATUS_INVALID_HANDLE;
+	};
+	if channel <= 0 || guild <= 0 || user <= 0 || width <= 0 || height <= 0 || fps <= 0 {
+		return media::STATUS_INVALID_CREDENTIALS;
+	}
+	let session = match env.get_string(&session) {
+		Ok(value) => value.to_string_lossy().into_owned(),
+		Err(_) => return media::STATUS_JNI_ERROR,
+	};
+	let token = match env.get_string(&token) {
+		Ok(value) => value.to_string_lossy().into_owned(),
+		Err(_) => return media::STATUS_JNI_ERROR,
+	};
+	let endpoint = match env.get_string(&endpoint) {
+		Ok(value) => value.to_string_lossy().into_owned(),
+		Err(_) => return media::STATUS_JNI_ERROR,
+	};
+	if endpoint.is_empty() || endpoint.len() > 2048 || endpoint.contains('\\0') {
+		return media::STATUS_INVALID_CREDENTIALS;
+	}
+	let session = match VoiceSecret::new(session) {
+		Ok(secret) => secret,
+		Err(_) => return media::STATUS_INVALID_CREDENTIALS,
+	};
+	let token = match VoiceSecret::new(token) {
+		Ok(secret) => secret,
+		Err(_) => return media::STATUS_INVALID_CREDENTIALS,
+	};
+	let credentials = VoiceConnection {
+		channel: Id(channel as u64),
+		guild: Some(Id(guild as u64)),
+		user: Id(user as u64),
+		peer: (peer > 0).then_some(Id(peer as u64)),
+		session,
+		token,
+		endpoint,
+		request: 0,
+	};
+	match media_session.start_screen_stream(
+		credentials,
+		width as u32,
+		height as u32,
+		fps as u32,
+	) {
+		Ok(()) => media::STATUS_OK,
+		Err(status) => status,
+	}
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeScreenStreamStatus(
+	_env: JNIEnv,
+	_this: JObject,
+	handle: jlong,
+) -> jint {
+	media::get_session(handle).map_or(media::STATUS_INVALID_HANDLE, |session| {
+		session.screen_status()
+	})
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStopScreenStream(
+	_env: JNIEnv,
+	_this: JObject,
+	handle: jlong,
+) {
+	if let Some(session) = media::get_session(handle) {
+		session.stop_screen_stream();
+	}
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVoiceStatus(
 	_env: JNIEnv,
