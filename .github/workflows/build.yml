@@ -23,3 +23,13 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Compile core crates
         run: cargo check -p client-core -p discord-api -p discord-gateway -p discord-protocol -p model
+
+  android-portability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Check Android-portable protocol crates
+        run: cargo check -p model -p discord-protocol --target aarch64-linux-android
