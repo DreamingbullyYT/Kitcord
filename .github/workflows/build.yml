@@ -66,7 +66,7 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked
       - name: Cross-check Android networking and voice core
-        run: cargo check --target aarch64-linux-android -p client-core -p discord-api -p discord-gateway -p discord-voice
+        run: cargo ndk -t arm64-v8a check -p client-core -p discord-api -p discord-gateway -p discord-voice
       - uses: gradle/actions/setup-gradle@v4
       - name: Build Android APK
         working-directory: android
