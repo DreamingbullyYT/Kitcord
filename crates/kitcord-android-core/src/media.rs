@@ -456,9 +456,10 @@ impl MediaSession {
 			})
 			.map_err(|_| STATUS_JNI_ERROR)?;
 		let stream_status = self.screen_status.clone();
+		let event_status = stream_status.clone();
 		let task = voice_runtime().spawn(async move {
 			let result = run_stream(credentials, identity, video, move |event| {
-				stream_status.store(screen_status_code(event), Ordering::Release);
+				event_status.store(screen_status_code(event), Ordering::Release);
 				Ok(())
 			})
 			.await;
