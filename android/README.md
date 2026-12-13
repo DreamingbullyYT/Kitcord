@@ -27,11 +27,14 @@ The Gradle pre-build task compiles `kitcord-android-core` and places the resulti
 `libkitcord_android_core.so` under the generated JNI library directory. The APK includes
 only the `arm64-v8a` ABI at this stage.
 
-## Android boundary
+## Android media boundary
 
-- Android owns lifecycle, runtime permissions, camera, microphone and MediaProjection capture.
-- Rust owns portable data/protocol logic and will own selected networking/media processing where
-  the upstream dependencies are Android-compatible.
-- JNI currently reports the native core version and a protocol linkage probe only.
+- `AndroidAudioEngine` captures 48 kHz mono PCM16 with `AudioRecord` and outputs PCM16 with
+  `AudioTrack`. It starts only after the caller has obtained microphone permission.
+- JNI exposes bounded 20 ms audio queues, RGB camera-frame ingress and stride-aware RGBA
+  screen-frame ingress. Queue sizes and frame dimensions are validated in Rust.
+- The Rust media queues are not yet connected to `discord-voice::transport::run`; that is the
+  next integration step. CameraX/Camera2 and MediaProjection capture controllers are also not
+  yet implemented.
 - Discord authentication, gateway transport, camera, microphone and screen sharing are not yet
-  connected to the Android application.
+  connected to a live Discord session.

@@ -1,10 +1,8 @@
 package dev.kitcord.app
 
 /**
- * Minimal JNI contract for the Rust core.
- *
- * The Android app owns UI and OS permissions. Keep this class free of Activity references
- * so the native boundary can be exercised independently of Compose.
+ * Narrow JNI boundary. Android owns permission/lifecycle and media devices;
+ * Rust owns bounded queues and the portable media pipeline.
  */
 object NativeCore {
     init {
@@ -14,4 +12,28 @@ object NativeCore {
     external fun nativeVersion(): String
     external fun nativeInitialState(): String
     external fun nativeProtocolModuleCount(): Int
+
+    external fun nativeOpenMediaSession(): Long
+    external fun nativeCloseMediaSession(handle: Long)
+
+    /** Returns 0 on success, 1 when the bounded queue is full, or a negative error code. */
+    external fun nativePushMicrophonePcm16(handle: Long, samples: ShortArray): Int
+
+    /** Returns 960 when a frame is available, 0 when silence was written, or a negative error code. */
+    external fun nativePullPlaybackPcm16(handle: Long, samples: ShortArray): Int
+
+    external fun nativePushCameraRgb(
+        handle: Long,
+        width: Int,
+        height: Int,
+        pixels: ByteArray,
+    ): Int
+
+    external fun nativePushScreenRgba(
+        handle: Long,
+        width: Int,
+        height: Int,
+        stride: Int,
+        pixels: ByteArray,
+    ): Int
 }
