@@ -1,19 +1,22 @@
 package dev.kitcord.app
 
 import android.content.Context
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Owns one native media handle for the lifetime of a call/media session.
- * Audio and screen capture workers use the same handle.
+ * The handle is closed only after the associated Android capture services have stopped.
  */
 class AndroidMediaSession : AutoCloseable {
     val handle: Long = NativeCore.nativeOpenMediaSession()
+    private val closed = AtomicBoolean(false)
 
     init {
         check(handle > 0L) { "Native media session could not be opened" }
     }
 
     fun startAudio(context: Context) {
+        check(!closed.get()) { "Media session is closed" }
         CallAudioService.start(context, handle)
     }
 
@@ -21,11 +24,27 @@ class AndroidMediaSession : AutoCloseable {
         CallAudioService.stop(context)
     }
 
-    fun closeScreenCapture(context: Context) {
+    fun startScreenCapture(
+        requester: ScreenCaptureRequester,
+    ) {
+        check(!closed.get()) { "Media session is closed" }
+        requester.request(handle)
+    }
+
+    fun stopScreenCapture(context: Context) {
         ScreenCaptureService.stop(context)
     }
 
+    fun stop(context: Context) {
+        if (!closed.get()) {
+            CallAudioService.stop(context)
+            ScreenCaptureService.stop(context)
+        }
+    }
+
     override fun close() {
-        NativeCore.nativeCloseMediaSession(handle)
+        if (closed.compareAndSet(false, true)) {
+            NativeCore.nativeCloseMediaSession(handle)
+        }
     }
 }

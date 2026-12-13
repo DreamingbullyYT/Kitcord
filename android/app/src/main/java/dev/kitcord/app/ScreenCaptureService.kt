@@ -130,7 +130,7 @@ class ScreenCaptureService : Service() {
         val requiredBytes = runCatching {
             Math.multiplyExact(plane.rowStride, image.height)
         }.getOrNull() ?: return
-        if (requiredBytes <= 0 || requiredBytes > 33_554_432) return
+        if (requiredBytes <= 0 || requiredBytes > 33_177_600) return
 
         val source = plane.buffer.duplicate()
         if (source.capacity() < requiredBytes) return
@@ -146,7 +146,7 @@ class ScreenCaptureService : Service() {
             plane.rowStride,
             pixels,
         )
-        if (status == -1) {
+        if (status < 0) {
             stopCapture(stopProjection = true)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
