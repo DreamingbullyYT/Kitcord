@@ -7,7 +7,7 @@ intentionally deferred until the Android core and media adapters are ready.
 ## Build requirements
 
 - JDK 17
-- Android SDK platform 37 and build tools 36.0.0
+- Android SDK platform 36 and build tools 36.0.0
 - Android NDK `30.0.16248370`
 - Rust stable with target `aarch64-linux-android`
 - `cargo-ndk 4.1.2`
