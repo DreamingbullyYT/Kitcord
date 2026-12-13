@@ -41,8 +41,6 @@ jobs:
 
           # Serein's UI and desktop executable are intentionally not part of Kitcord.
           rm -rf apps/desktop crates/ui vendor/egui Casks packaging
-          rm -rf .github/workflows/*
-          mkdir -p .github/workflows
 
           python3 - <<'PY'
           from pathlib import Path
@@ -78,27 +76,6 @@ jobs:
 
           Serein documents that automating normal Discord user accounts outside Discord's official OAuth2/bot API violates Discord's Terms of Service and can lead to account termination. Technical interoperability does not imply platform approval.
           EOF
-
-          cat > .github/workflows/core-check.yml <<'EOF'
-          name: Kitcord Rust core checks
-          on:
-            push:
-              branches: [main]
-            pull_request:
-            workflow_dispatch:
-          permissions:
-            contents: read
-          jobs:
-            metadata:
-              runs-on: ubuntu-latest
-              steps:
-                - uses: actions/checkout@v4
-                - uses: dtolnay/rust-toolchain@stable
-                - run: cargo metadata --no-deps --format-version 1
-                - run: cargo fmt --all -- --check
-          EOF
-
-          rm -f .github/workflows/import-serein.yml
 
           git add -A
           git config user.name "github-actions[bot]"
