@@ -1,0 +1,109 @@
+name: Import Serein core into Kitcord
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/import-serein.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Kitcord
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Import upstream Serein without its desktop UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/ViceVerse-cz/Serein.git /tmp/serein
+          cd /tmp/serein
+          git checkout b025b70c626513733b60c23bfddb5053d2189ede
+          cd "$GITHUB_WORKSPACE"
+
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='apps/desktop/' \
+            --exclude='crates/ui/' \
+            --exclude='vendor/egui/' \
+            --exclude='Casks/' \
+            --exclude='packaging/' \
+            --exclude='.github/workflows/' \
+            /tmp/serein/ ./
+
+          # Serein's UI and desktop executable are intentionally not part of Kitcord.
+          rm -rf apps/desktop crates/ui vendor/egui Casks packaging
+          mkdir -p .github/workflows
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("Cargo.toml")
+          s = p.read_text()
+          s = s.replace('members = ["apps/desktop", "crates/*", "tools/*"]',
+                        'members = ["crates/*", "tools/*"]')
+          s = s.replace('default-members = ["apps/desktop"]',
+                        'default-members = ["crates/client-core"]')
+          s = re.sub(r'^ui = \{ path = "crates/ui" \}\n', '', s, flags=re.M)
+          s = re.sub(r'^\[patch\."https://github.com/emilk/egui"\]\n.*?(?=^\[|\Z)',
+                     '', s, flags=re.M | re.S)
+          p.write_text(s)
+          PY
+
+          cat > README.md <<'EOF'
+          # Kitcord
+
+          Android-first Discord client project built on the Rust core of [Serein](https://github.com/ViceVerse-cz/Serein).
+
+          The upstream desktop application and egui UI have been removed. Kitcord will use a new Android interface built with Kotlin and Jetpack Compose, with Rust providing reusable protocol, networking, data and voice components.
+
+          ## Upstream and licensing
+
+          The Rust core is derived from Serein. Upstream notices and license files are retained in this repository. See `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD_PARTY_NOTICES.md`.
+
+          ## Current status
+
+          This is the source migration stage. Android UI, Android-native media capture, and the Kotlin/Rust bridge are not implemented yet.
+
+          ## Important compatibility notice
+
+          Serein documents that automating normal Discord user accounts outside Discord's official OAuth2/bot API violates Discord's Terms of Service and can lead to account termination. Technical interoperability does not imply platform approval.
+          EOF
+
+          cat > .github/workflows/core-check.yml <<'EOF'
+          name: Kitcord Rust core checks
+          on:
+            push:
+              branches: [main]
+            pull_request:
+            workflow_dispatch:
+          permissions:
+            contents: read
+          jobs:
+            metadata:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: dtolnay/rust-toolchain@stable
+                - run: cargo metadata --no-deps --format-version 1
+                - run: cargo fmt --all -- --check
+          EOF
+
+          rm -f .github/workflows/import-serein.yml
+
+          git add -A
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Replace Kitcord base with Serein Rust core"
+          git push origin main
+
+      - name: Verify migrated workspace metadata
+        run: cargo metadata --no-deps --format-version 1 > /tmp/kitcord-metadata.json
