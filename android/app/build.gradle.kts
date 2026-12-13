@@ -9,7 +9,7 @@ plugins {
 val repositoryRoot = rootProject.projectDir.parentFile
 val rustJniLibs = layout.buildDirectory.dir("generated/rust-jni-libs")
 
-val buildRustCore by tasks.registering(Exec::class) {
+val buildRustCore = tasks.register<Exec>("buildRustCore") {
     group = "build"
     description = "Builds the Kitcord Rust JNI core for Android arm64-v8a."
 
@@ -27,7 +27,11 @@ val buildRustCore by tasks.registering(Exec::class) {
     inputs.dir(repositoryRoot.resolve("crates/discord-protocol"))
     inputs.file(repositoryRoot.resolve("Cargo.toml"))
     inputs.file(repositoryRoot.resolve("Cargo.lock"))
-    outputs.file(rustJniLibs.file("arm64-v8a/libkitcord_android_core.so"))
+    outputs.file(
+        layout.buildDirectory.file(
+            "generated/rust-jni-libs/arm64-v8a/libkitcord_android_core.so"
+        )
+    )
 }
 
 kotlin {
@@ -57,7 +61,9 @@ android {
         compose = true
     }
 
-    sourceSets.getByName("main").jniLibs.srcDir(rustJniLibs)
+    sourceSets.named("main") {
+        jniLibs.directories.add(rustJniLibs.get().asFile)
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
