@@ -1,96 +1,25 @@
-name: Kitcord Build
+name: Kitcord Rust core
 
 on:
-  workflow_dispatch:
-    inputs:
-      platform:
-        description: Which target to build
-        required: true
-        default: all
-        type: choice
-        options:
-          - all
-          - android
-          - linux
-      android-variant:
-        description: Android APK variant
-        required: true
-        default: debug
-        type: choice
-        options:
-          - debug
-          - release
   push:
-    branches: [ main ]
-    paths:
-      - '.github/workflows/**'
-      - '.github/actions/**'
-      - 'build.gradle.kts'
-      - 'gradle.properties'
-      - 'gradle/**'
-      - 'gradlew'
-      - 'settings.gradle.kts'
-      - 'shared/**'
-      - 'androidApp/**'
-      - 'desktopApp/**'
-      - 'native/**'
-      - 'scripts/**'
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: kitcord-build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  contents: read
 
 jobs:
-  prepare-release:
-    name: Prepare temporary draft release
+  rust-core:
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.release.outputs.tag }}
     steps:
-      - name: Create draft release
-        id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_NUMBER: ${{ github.run_number }}
-          SHA: ${{ github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="kitcord-build-${RUN_NUMBER}"
-          gh release create "$tag" --draft --prerelease --title "Kitcord test build #${RUN_NUMBER}" --notes "Temporary CI build from commit ${SHA:0:12}. Not a stable release." --target "$SHA" --repo "$GH_REPO"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-  android:
-    name: Android APK
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
-    needs: prepare-release
-    uses: ./.github/workflows/reusable-android-build.yml
-    permissions:
-      contents: write
-    with:
-      variant: ${{ github.event_name == 'workflow_dispatch' && inputs.android-variant || 'debug' }}
-      upload-artifact: false
-      staging-release-tag: ${{ needs.prepare-release.outputs.tag }}
-      artifact-name: kitcord-android
-      cache-read-only: false
-    secrets:
-      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-
-  linux:
-    name: Linux AppImage
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux'
-    needs: prepare-release
-    uses: ./.github/workflows/reusable-desktop-linux.yml
-    permissions:
-      contents: write
-    with:
-      upload-artifact: false
-      staging-release-tag: ${{ needs.prepare-release.outputs.tag }}
-      artifact-prefix: kitcord-
-      cache-read-only: false
-    secrets:
-      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Validate workspace metadata
+        run: cargo metadata --no-deps --format-version 1
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Compile core crates
+        run: cargo check -p client-core -p discord-api -p discord-gateway -p discord-protocol -p model
