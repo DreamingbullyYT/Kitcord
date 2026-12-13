@@ -1,0 +1,81 @@
+import org.gradle.api.tasks.Exec
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val repositoryRoot = rootProject.projectDir.parentFile
+val rustJniLibs = layout.buildDirectory.dir("generated/rust-jni-libs")
+
+val buildRustCore by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Builds the Kitcord Rust JNI core for Android arm64-v8a."
+
+    workingDir = repositoryRoot
+    commandLine(
+        "cargo", "ndk",
+        "-t", "arm64-v8a",
+        "-o", rustJniLibs.get().asFile.absolutePath,
+        "build", "--release",
+        "-p", "kitcord-android-core",
+    )
+
+    inputs.dir(repositoryRoot.resolve("crates/kitcord-android-core"))
+    inputs.dir(repositoryRoot.resolve("crates/model"))
+    inputs.dir(repositoryRoot.resolve("crates/discord-protocol"))
+    inputs.file(repositoryRoot.resolve("Cargo.toml"))
+    inputs.file(repositoryRoot.resolve("Cargo.lock"))
+    outputs.file(rustJniLibs.file("arm64-v8a/libkitcord_android_core.so"))
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+android {
+    namespace = "dev.kitcord.app"
+    compileSdk = 37
+    ndkVersion = "30.0.16248370"
+
+    defaultConfig {
+        applicationId = "dev.kitcord.app"
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0"
+
+        ndk {
+            abiFilters += setOf("arm64-v8a")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    sourceSets.getByName("main").jniLibs.srcDir(rustJniLibs)
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+
+    debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(buildRustCore)
+}

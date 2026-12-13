@@ -4,7 +4,7 @@
 //! permissions, camera/microphone capture and lifecycle; Rust owns portable application logic.
 //! Network authentication and transport are not wired into this boundary yet.
 
-use jni::{JNIEnv, objects::JClass, sys::jstring};
+use jni::{JNIEnv, objects::JObject, sys::jstring};
 
 /// Version reported to the Kotlin application.
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -34,7 +34,7 @@ impl CoreState {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVersion(
 	mut env: JNIEnv,
-	_class: JClass,
+	_this: JObject,
 ) -> jstring {
 	env.new_string(CORE_VERSION)
 		.expect("JNI string allocation failed")
@@ -45,7 +45,7 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVersion(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeInitialState(
 	mut env: JNIEnv,
-	_class: JClass,
+	_this: JObject,
 ) -> jstring {
 	env.new_string(CoreState::Stopped.label())
 		.expect("JNI string allocation failed")
@@ -57,9 +57,8 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeInitialState(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeProtocolModuleCount(
 	_env: JNIEnv,
-	_class: JClass,
+	_this: JObject,
 ) -> i32 {
-	// Referencing the protocol API makes this dependency part of the compiled core boundary.
 	let _wire_limit = discord_protocol::MAX_WIRE;
 	1
 }

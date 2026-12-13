@@ -12,5 +12,6 @@ jni = "0.21.1"
 model.workspace = true
 discord-protocol.workspace = true
 
-[lints]
-workspace = true
+# JNI entry points require exported symbols; this crate contains no unsafe blocks.
+[lints.rust]
+unsafe_code = "allow"

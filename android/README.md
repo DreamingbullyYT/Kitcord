@@ -1,19 +1,37 @@
 # Kitcord Android
 
-The Android application will use Kotlin + Jetpack Compose. Rust is built as an Android
-`cdylib` for `arm64-v8a` and loaded through JNI.
+The Android app is Kotlin + Jetpack Compose, with a Rust JNI library compiled for
+`arm64-v8a`. The current Compose screen is only a bootstrap check; product UI work is
+intentionally deferred until the Android core and media adapters are ready.
 
-## Current stage
+## Build requirements
 
-- `kitcord-android-core` is the JNI boundary crate.
-- Android owns lifecycle, UI, runtime permissions, camera, microphone and screen capture.
-- Rust owns portable protocol/data logic and, later, selected networking components.
-- No Discord sign-in or authenticated transport is exposed through JNI at this stage.
+- JDK 17
+- Android SDK platform 37 and build tools 36.0.0
+- Android NDK `30.0.16248370`
+- Rust stable with target `aarch64-linux-android`
+- `cargo-ndk 4.1.2`
+- Gradle 9.6.0 (the checked-in wrapper downloads it)
 
-## Native library
+## Build
 
-The expected Rust output is `libkitcord_android_core.so`, packaged under
-`jniLibs/arm64-v8a/`. The Kotlin JNI declarations currently target package
-`dev.kitcord.app`.
+From this directory:
 
-The first milestone is a real Android app loading the library and displaying its version.
+```sh
+rustup target add aarch64-linux-android
+cargo install cargo-ndk --version 4.1.2 --locked
+./gradlew :app:assembleDebug
+```
+
+The Gradle pre-build task compiles `kitcord-android-core` and places the resulting
+`libkitcord_android_core.so` under the generated JNI library directory. The APK includes
+only the `arm64-v8a` ABI at this stage.
+
+## Android boundary
+
+- Android owns lifecycle, runtime permissions, camera, microphone and MediaProjection capture.
+- Rust owns portable data/protocol logic and will own selected networking/media processing where
+  the upstream dependencies are Android-compatible.
+- JNI currently reports the native core version and a protocol linkage probe only.
+- Discord authentication, gateway transport, camera, microphone and screen sharing are not yet
+  connected to the Android application.
