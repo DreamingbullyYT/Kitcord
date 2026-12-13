@@ -6,6 +6,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -29,6 +30,11 @@
             android:name=".CallAudioService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <service
+            android:name=".CameraCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
 
         <service
             android:name=".ScreenCaptureService"

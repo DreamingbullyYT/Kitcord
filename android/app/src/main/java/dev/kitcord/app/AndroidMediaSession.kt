@@ -24,6 +24,15 @@ class AndroidMediaSession : AutoCloseable {
         CallAudioService.stop(context)
     }
 
+    fun startCamera(context: Context, preferFrontCamera: Boolean = true) {
+        check(!closed.get()) { "Media session is closed" }
+        CameraCaptureService.start(context, handle, preferFrontCamera)
+    }
+
+    fun stopCamera(context: Context) {
+        CameraCaptureService.stop(context)
+    }
+
     fun startScreenCapture(
         requester: ScreenCaptureRequester,
     ) {
@@ -38,6 +47,7 @@ class AndroidMediaSession : AutoCloseable {
     fun stop(context: Context) {
         if (!closed.get()) {
             CallAudioService.stop(context)
+            CameraCaptureService.stop(context)
             ScreenCaptureService.stop(context)
         }
     }

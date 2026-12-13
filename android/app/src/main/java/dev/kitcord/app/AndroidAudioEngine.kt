@@ -28,12 +28,14 @@ class AndroidAudioEngine(
     }
 
     private val running = AtomicBoolean(false)
+    private val closed = AtomicBoolean(false)
     private val input = ShortArray(SAMPLES_PER_FRAME)
     private val output = ShortArray(SAMPLES_PER_FRAME)
 
     private val record: AudioRecord
     private val track: AudioTrack
-    private var worker: Thread? = null
+    private var captureWorker: Thread? = null
+    private var playbackWorker: Thread? = null
 
     init {
         check(mediaHandle > 0L) { "Invalid native media session" }
@@ -95,14 +97,21 @@ class AndroidAudioEngine(
 
     @Synchronized
     fun start() {
+        check(!closed.get()) { "Audio engine is closed" }
         check(running.compareAndSet(false, true)) { "Audio engine is already running" }
         try {
             record.startRecording()
             track.play()
-            worker = Thread({
+            playbackWorker = Thread({
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-                audioLoop()
-            }, "kitcord-android-audio").apply {
+                playbackLoop()
+            }, "kitcord-android-playback").apply {
+                start()
+            }
+            captureWorker = Thread({
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+                captureLoop()
+            }, "kitcord-android-capture").apply {
                 start()
             }
         } catch (error: Throwable) {
@@ -113,7 +122,7 @@ class AndroidAudioEngine(
         }
     }
 
-    private fun audioLoop() {
+    private fun captureLoop() {
         var filled = 0
         while (running.get()) {
             val read = record.read(
@@ -123,50 +132,67 @@ class AndroidAudioEngine(
                 AudioRecord.READ_BLOCKING,
             )
             if (read < 0) {
+                running.set(false)
                 break
             }
-            if (read == 0) {
-                continue
-            }
+            if (read == 0) continue
+
             filled += read
-            if (filled < SAMPLES_PER_FRAME) {
-                continue
-            }
+            if (filled < SAMPLES_PER_FRAME) continue
 
-            val submitted = NativeCore.nativePushMicrophonePcm16(mediaHandle, input)
-            if (submitted < 0) {
+            val status = NativeCore.nativePushMicrophonePcm16(mediaHandle, input)
+            if (status < 0) {
+                running.set(false)
                 break
             }
+            // Status 1 means the native queue is full; drop this 20 ms block without blocking.
             filled = 0
+        }
+    }
 
+    private fun playbackLoop() {
+        while (running.get()) {
             val available = NativeCore.nativePullPlaybackPcm16(mediaHandle, output)
             if (available < 0) {
+                running.set(false)
                 break
             }
-            if (available == 0) {
-                output.fill(0)
-            }
-            val written = track.write(output, 0, output.size, AudioTrack.WRITE_BLOCKING)
-            if (written < 0) {
-                break
+            if (available == 0) output.fill(0)
+
+            var offset = 0
+            while (offset < output.size && running.get()) {
+                val written = track.write(
+                    output,
+                    offset,
+                    output.size - offset,
+                    AudioTrack.WRITE_BLOCKING,
+                )
+                if (written <= 0) {
+                    running.set(false)
+                    break
+                }
+                offset += written
             }
         }
-        running.set(false)
     }
 
     @Synchronized
     override fun close() {
-        if (running.getAndSet(false)) {
-            runCatching { record.stop() }
-            runCatching { track.pause() }
-            worker?.let { thread ->
-                if (thread !== Thread.currentThread()) {
-                    thread.join(1_000)
-                }
-            }
-        }
-        worker = null
+        if (!closed.compareAndSet(false, true)) return
+        running.set(false)
+        runCatching { record.stop() }
+        runCatching { track.pause() }
+        joinWorker(captureWorker)
+        joinWorker(playbackWorker)
+        captureWorker = null
+        playbackWorker = null
         record.release()
         track.release()
+    }
+
+    private fun joinWorker(thread: Thread?) {
+        if (thread != null && thread !== Thread.currentThread()) {
+            runCatching { thread.join(1_000) }
+        }
     }
 }
