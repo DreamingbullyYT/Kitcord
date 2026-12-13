@@ -130,9 +130,13 @@ pub fn sources() -> Result<Vec<Source>, &'static str> {
 		Ok(sources)
 	}
 	#[cfg(any(target_os = "macos", target_os = "windows"))]
-	capture::sources(),
+	{
+		capture::sources()
+	}
 	#[cfg(target_os = "android")]
-	Err("Android screen capture is provided by MediaProjection"),
+	{
+		Err("Android screen capture is provided by MediaProjection")
+	}
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
