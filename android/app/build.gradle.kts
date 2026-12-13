@@ -54,7 +54,7 @@ kotlin {
 
 android {
     namespace = "dev.kitcord.app"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
