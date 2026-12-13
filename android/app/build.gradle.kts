@@ -74,7 +74,7 @@ android {
     }
 
     sourceSets.named("main") {
-        jniLibs.directories.add(rustJniLibs.get().asFile)
+        jniLibs.directories.add(rustJniLibs.get().asFile.absolutePath)
     }
 
     compileOptions {
