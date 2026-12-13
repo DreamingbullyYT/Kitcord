@@ -103,14 +103,19 @@ pub struct Video {
 
 /// Whether this platform can capture system audio with the screen.
 pub fn audio_supported() -> bool {
-	supported()
+	cfg!(any(
+		target_os = "macos",
+		target_os = "windows",
+		target_os = "linux"
+	))
 }
 
 pub fn supported() -> bool {
 	cfg!(any(
 		target_os = "macos",
 		target_os = "windows",
-		target_os = "linux"
+		target_os = "linux",
+		target_os = "android"
 	))
 }
 
