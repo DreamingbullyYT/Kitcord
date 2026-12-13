@@ -175,7 +175,7 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStartScreenStream(
 		Ok(value) => value.to_string_lossy().into_owned(),
 		Err(_) => return media::STATUS_JNI_ERROR,
 	};
-	if endpoint.is_empty() || endpoint.len() > 2048 || endpoint.contains('\\0') {
+	if endpoint.is_empty() || endpoint.len() > 2048 || endpoint.contains('\0') {
 		return media::STATUS_INVALID_CREDENTIALS;
 	}
 	let session = match VoiceSecret::new(session) {
