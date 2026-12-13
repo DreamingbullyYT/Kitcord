@@ -1061,60 +1061,57 @@ mod tests {
 	}
 }
 
-
 /// Software H.264 encoder used by Android Camera2 frames before the existing RTP/DAVE path.
 #[cfg(target_os = "android")]
 pub struct AndroidEncoder {
-    encoder: CameraEncoder,
+	encoder: CameraEncoder,
 }
 
 #[cfg(target_os = "android")]
 impl AndroidEncoder {
-    pub fn new(rate: CameraFrameRate) -> Result<Self, &'static str> {
-        Ok(Self {
-            encoder: CameraEncoder::new(rate)?,
-        })
-    }
+	pub fn new(rate: CameraFrameRate) -> Result<Self, &'static str> {
+		Ok(Self {
+			encoder: CameraEncoder::new(rate)?,
+		})
+	}
 
-    /// Converts one packed RGB24 camera frame to the fixed 1280x720 stream picture size.
-    /// Aspect ratio is preserved and unused area is letterboxed in black.
-    pub fn encode(
-        &mut self,
-        width: u32,
-        height: u32,
-        pixels: Vec<u8>,
-    ) -> Result<Frame, &'static str> {
-        if width == 0 || height == 0 || width > 3840 || height > 2160 {
-            return Err(INVALID);
-        }
-        let expected = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|pixels| pixels.checked_mul(3))
-            .ok_or(INVALID)?;
-        if pixels.len() != expected {
-            return Err(INVALID);
-        }
+	/// Converts one packed RGB24 camera frame to the fixed 1280x720 stream picture size.
+	/// Aspect ratio is preserved and unused area is letterboxed in black.
+	pub fn encode(
+		&mut self,
+		width: u32,
+		height: u32,
+		pixels: Vec<u8>,
+	) -> Result<Frame, &'static str> {
+		if width == 0 || height == 0 || width > 3840 || height > 2160 {
+			return Err(INVALID);
+		}
+		let expected = (width as usize)
+			.checked_mul(height as usize)
+			.and_then(|pixels| pixels.checked_mul(3))
+			.ok_or(INVALID)?;
+		if pixels.len() != expected {
+			return Err(INVALID);
+		}
 
-        let source = image::RgbImage::from_raw(width, height, pixels).ok_or(INVALID)?;
-        let scale = (WIDTH as f64 / f64::from(width))
-            .min(HEIGHT as f64 / f64::from(height));
-        let target_width = (f64::from(width) * scale).round().clamp(1.0, WIDTH as f64) as u32;
-        let target_height = (f64::from(height) * scale).round().clamp(1.0, HEIGHT as f64) as u32;
-        let resized = image::imageops::resize(
-            &source,
-            target_width,
-            target_height,
-            image::imageops::FilterType::Triangle,
-        );
-        let mut output = image::RgbImage::from_pixel(
-            WIDTH as u32,
-            HEIGHT as u32,
-            image::Rgb([0, 0, 0]),
-        );
-        let left = i64::from((WIDTH as u32 - target_width) / 2);
-        let top = i64::from((HEIGHT as u32 - target_height) / 2);
-        image::imageops::overlay(&mut output, &resized, left, top);
+		let source = image::RgbImage::from_raw(width, height, pixels).ok_or(INVALID)?;
+		let scale = (WIDTH as f64 / f64::from(width)).min(HEIGHT as f64 / f64::from(height));
+		let target_width = (f64::from(width) * scale).round().clamp(1.0, WIDTH as f64) as u32;
+		let target_height = (f64::from(height) * scale)
+			.round()
+			.clamp(1.0, HEIGHT as f64) as u32;
+		let resized = image::imageops::resize(
+			&source,
+			target_width,
+			target_height,
+			image::imageops::FilterType::Triangle,
+		);
+		let mut output =
+			image::RgbImage::from_pixel(WIDTH as u32, HEIGHT as u32, image::Rgb([0, 0, 0]));
+		let left = i64::from((WIDTH as u32 - target_width) / 2);
+		let top = i64::from((HEIGHT as u32 - target_height) / 2);
+		image::imageops::overlay(&mut output, &resized, left, top);
 
-        self.encoder.encode(output.into_raw())
-    }
+		self.encoder.encode(output.into_raw())
+	}
 }

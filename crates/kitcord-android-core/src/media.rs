@@ -5,8 +5,10 @@
 
 use client_core::voice::{Secret as VoiceSecret, VoiceConnection};
 use discord_voice::{
-	Controls, PlaybackFrame, Status, camera_video::Frame as CameraVideoFrame,
-	camera::{AndroidEncoder, request_keyframe}, run as run_voice,
+	Controls, PlaybackFrame, Status,
+	camera::{AndroidEncoder, request_keyframe},
+	camera_video::Frame as CameraVideoFrame,
+	run as run_voice,
 };
 use model::Id;
 use std::{
