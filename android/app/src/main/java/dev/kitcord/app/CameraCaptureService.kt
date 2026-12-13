@@ -19,6 +19,7 @@ import android.os.IBinder
  */
 class CameraCaptureService : Service() {
     private var controller: AndroidCameraController? = null
+    private var mediaHandle: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -33,6 +34,7 @@ class CameraCaptureService : Service() {
 
         val handle = intent?.getLongExtra(EXTRA_MEDIA_HANDLE, 0L) ?: 0L
         val front = intent?.getBooleanExtra(EXTRA_FRONT_CAMERA, true) ?: true
+        mediaHandle = handle
         if (handle <= 0L ||
             checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -73,6 +75,10 @@ class CameraCaptureService : Service() {
     private fun stopCamera() {
         controller?.close()
         controller = null
+        if (mediaHandle > 0L) {
+            NativeCore.nativeSetCameraGeneration(mediaHandle, 0L)
+        }
+        mediaHandle = 0L
     }
 
     override fun onDestroy() {

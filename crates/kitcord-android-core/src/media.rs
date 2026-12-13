@@ -4,7 +4,10 @@
 //! frames; the existing voice crate remains responsible for encoding and packetization.
 
 use client_core::voice::{Secret as VoiceSecret, VoiceConnection};
-use discord_voice::{Controls, PlaybackFrame, Status, run as run_voice};
+use discord_voice::{
+	Controls, PlaybackFrame, Status, camera_video::Frame as CameraVideoFrame,
+	camera::{AndroidEncoder, request_keyframe}, run as run_voice,
+};
 use model::Id;
 use std::{
 	collections::HashMap,
@@ -86,6 +89,9 @@ pub struct MediaSession {
 	voice_bridge_stop: Mutex<Option<Arc<AtomicBool>>>,
 	voice_controls: Mutex<Option<watch::Sender<Controls>>>,
 	voice_status: Arc<AtomicI32>,
+	camera_generation: Arc<AtomicI64>,
+	camera_bridge: Mutex<Option<ThreadJoinHandle<()>>>,
+	camera_bridge_stop: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl MediaSession {
@@ -109,6 +115,9 @@ impl MediaSession {
 			voice_bridge_stop: Mutex::new(None),
 			voice_controls: Mutex::new(None),
 			voice_status: Arc::new(AtomicI32::new(VOICE_STATUS_IDLE)),
+			camera_generation: Arc::new(AtomicI64::new(0)),
+			camera_bridge: Mutex::new(None),
+			camera_bridge_stop: Mutex::new(None),
 		}
 	}
 
@@ -142,6 +151,58 @@ impl MediaSession {
 		let microphone = self
 			.take_microphone_receiver()
 			.ok_or(STATUS_VOICE_NOT_STARTED)?;
+		let camera_input = self
+			.take_camera_receiver()
+			.ok_or(STATUS_VOICE_NOT_STARTED)?;
+		let (camera_send, camera_receive) =
+			mpsc::sync_channel::<CameraVideoFrame>(VIDEO_QUEUE_FRAMES + 1);
+		let camera_generation = self.camera_generation.clone();
+		let camera_bridge_stop = Arc::new(AtomicBool::new(false));
+		let camera_stop_for_thread = camera_bridge_stop.clone();
+		let camera_bridge = thread::Builder::new()
+			.name("kitcord-android-camera-encoder".into())
+			.spawn(move || {
+				let Ok(mut encoder) = AndroidEncoder::new(Default::default()) else {
+					return;
+				};
+				let origin = std::time::Instant::now();
+				let mut sequence = 0_u64;
+				while !camera_stop_for_thread.load(Ordering::Acquire) {
+					let raw = match camera_input.recv_timeout(Duration::from_millis(50)) {
+						Ok(frame) => frame,
+						Err(mpsc::RecvTimeoutError::Timeout) => continue,
+						Err(mpsc::RecvTimeoutError::Disconnected) => break,
+					};
+					let generation = camera_generation.load(Ordering::Acquire);
+					if generation <= 0 {
+						continue;
+					}
+					let encoded = match encoder.encode(raw.width, raw.height, raw.data) {
+						Ok(frame) => frame,
+						Err(_) => {
+							request_keyframe();
+							continue;
+						}
+					};
+					if encoded.h264.is_empty() {
+						continue;
+					}
+					let timestamp = (origin.elapsed().as_micros().saturating_mul(90) / 1_000)
+						.min(u128::from(u32::MAX)) as u32;
+					let frame = CameraVideoFrame {
+						generation: generation as u64,
+						sequence,
+						keyframe: encoded.keyframe,
+						timestamp,
+						data: encoded.h264,
+					};
+					sequence = sequence.wrapping_add(1);
+					if camera_send.try_send(frame).is_err() {
+						request_keyframe();
+					}
+				}
+			})
+			.map_err(|_| STATUS_JNI_ERROR)?;
 		let (playback_send, playback_receive) =
 			mpsc::sync_channel::<PlaybackFrame>(AUDIO_QUEUE_FRAMES);
 		let output = self.playback_send.clone();
@@ -162,7 +223,9 @@ impl MediaSession {
 			})
 			.map_err(|_| STATUS_JNI_ERROR)?;
 
-		let (control_send, control_receive) = watch::channel(Controls::default());
+		let mut initial_controls = Controls::default();
+		initial_controls.camera = self.camera_generation.load(Ordering::Acquire).max(0) as u64;
+		let (control_send, control_receive) = watch::channel(initial_controls);
 		let status = self.voice_status.clone();
 		status.store(VOICE_STATUS_CONNECTING, Ordering::Release);
 		let emit_status = status.clone();
@@ -172,7 +235,7 @@ impl MediaSession {
 				microphone,
 				playback_send,
 				control_receive,
-				None,
+				Some(camera_receive),
 				None,
 				None,
 				move |event| {
@@ -203,11 +266,20 @@ impl MediaSession {
 			.voice_bridge
 			.lock()
 			.unwrap_or_else(|error| error.into_inner()) = Some(bridge);
+		*self
+			.camera_bridge_stop
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(camera_bridge_stop);
+		*self
+			.camera_bridge
+			.lock()
+			.unwrap_or_else(|error| error.into_inner()) = Some(camera_bridge);
 		*task_slot = Some(task);
 		Ok(())
 	}
 
 	pub fn stop_voice(&self) {
+		self.set_camera_generation(0);
 		if let Some(task) = self
 			.voice_task
 			.lock()
@@ -236,8 +308,40 @@ impl MediaSession {
 		{
 			let _ = bridge.join();
 		}
+		if let Some(stop) = self
+			.camera_bridge_stop
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
+			stop.store(true, Ordering::Release);
+		}
+		if let Some(bridge) = self
+			.camera_bridge
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.take()
+		{
+			let _ = bridge.join();
+		}
 		self.voice_status
 			.store(VOICE_STATUS_IDLE, Ordering::Release);
+	}
+
+	pub fn set_camera_generation(&self, generation: i64) -> i32 {
+		if generation < 0 {
+			return STATUS_INVALID_FRAME;
+		}
+		self.camera_generation.store(generation, Ordering::Release);
+		if let Some(controls) = self
+			.voice_controls
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.as_ref()
+		{
+			controls.send_modify(|current| current.camera = generation as u64);
+		}
+		STATUS_OK
 	}
 
 	pub fn voice_status(&self) -> i32 {

@@ -152,6 +152,18 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeVoiceStatus(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeSetCameraGeneration(
+	_env: JNIEnv,
+	_this: JObject,
+	handle: jlong,
+	generation: jlong,
+) -> jint {
+	media::get_session(handle).map_or(media::STATUS_INVALID_HANDLE, |session| {
+		session.set_camera_generation(generation)
+	})
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativeStopVoice(
 	_env: JNIEnv,
 	_this: JObject,

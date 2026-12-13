@@ -51,10 +51,20 @@ class AndroidMediaSession : AutoCloseable {
 
     fun startCamera(context: Context, preferFrontCamera: Boolean = true) {
         check(!closed.get()) { "Media session is closed" }
-        CameraCaptureService.start(context, handle, preferFrontCamera)
+        val generation = System.nanoTime().coerceAtLeast(1L)
+        check(NativeCore.nativeSetCameraGeneration(handle, generation) == 0) {
+            "Native camera generation could not be activated"
+        }
+        try {
+            CameraCaptureService.start(context, handle, preferFrontCamera)
+        } catch (error: Throwable) {
+            NativeCore.nativeSetCameraGeneration(handle, 0L)
+            throw error
+        }
     }
 
     fun stopCamera(context: Context) {
+        NativeCore.nativeSetCameraGeneration(handle, 0L)
         CameraCaptureService.stop(context)
     }
 

@@ -26,6 +26,7 @@ object NativeCore {
         endpoint: String,
     ): Int
     external fun nativeVoiceStatus(handle: Long): Int
+    external fun nativeSetCameraGeneration(handle: Long, generation: Long): Int
     external fun nativeStopVoice(handle: Long)
 
     /** Returns 0 on success, 1 when the bounded queue is full, or a negative error code. */
