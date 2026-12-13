@@ -84,10 +84,12 @@ impl MediaSession {
 			return Err(PushError::InvalidFrame);
 		}
 		let frame = std::array::from_fn(|index| f32::from(samples[index]) / 32768.0);
-		self.microphone_send.try_send(frame).map_err(|error| match error {
-			TrySendError::Full(_) => PushError::QueueFull,
-			TrySendError::Disconnected(_) => PushError::QueueFull,
-		})
+		self.microphone_send
+			.try_send(frame)
+			.map_err(|error| match error {
+				TrySendError::Full(_) => PushError::QueueFull,
+				TrySendError::Disconnected(_) => PushError::QueueFull,
+			})
 	}
 
 	/// Takes the microphone receiver once; a voice transport owns it for the call lifetime.
@@ -143,12 +145,7 @@ impl MediaSession {
 			.take()
 	}
 
-	pub fn push_camera_rgb(
-		&self,
-		width: u32,
-		height: u32,
-		data: Vec<u8>,
-	) -> Result<(), PushError> {
+	pub fn push_camera_rgb(&self, width: u32, height: u32, data: Vec<u8>) -> Result<(), PushError> {
 		let Some(expected) = packed_size(width, height, 3) else {
 			return Err(PushError::InvalidFrame);
 		};
@@ -195,7 +192,9 @@ impl MediaSession {
 
 	/// Test/adapter hook for a platform audio output worker.
 	pub fn push_playback_frame(&self, frame: AudioFrame) -> Result<(), PushError> {
-		self.playback_send.try_send(frame).map_err(|_| PushError::QueueFull)
+		self.playback_send
+			.try_send(frame)
+			.map_err(|_| PushError::QueueFull)
 	}
 }
 
@@ -209,12 +208,7 @@ fn packed_size(width: u32, height: u32, bytes_per_pixel: usize) -> Option<usize>
 	(bytes <= MAX_VIDEO_BYTES).then_some(bytes)
 }
 
-fn valid_strided_size(
-	width: u32,
-	height: u32,
-	stride: usize,
-	min_stride: usize,
-) -> Option<usize> {
+fn valid_strided_size(width: u32, height: u32, stride: usize, min_stride: usize) -> Option<usize> {
 	if width == 0
 		|| height == 0
 		|| width > MAX_VIDEO_WIDTH

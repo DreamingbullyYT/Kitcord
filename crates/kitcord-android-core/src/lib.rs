@@ -144,7 +144,11 @@ pub extern "system" fn Java_dev_kitcord_app_NativeCore_nativePullPlaybackPcm16(
 	if env.set_short_array_region(&samples, 0, &pcm).is_err() {
 		return media::STATUS_JNI_ERROR;
 	}
-	if available { media::AUDIO_SAMPLES_PER_FRAME as jint } else { 0 }
+	if available {
+		media::AUDIO_SAMPLES_PER_FRAME as jint
+	} else {
+		0
+	}
 }
 
 /// Camera ingress accepts packed RGB24 frames. Rust validates and queues one frame at a time.
